@@ -1,8 +1,8 @@
 # dwm_lut_fixed (v1.0.8)
 
-[![GitHub stars](https://img.shields.io/github/stars/zkippp/dwm_lut_fixed?style=for-the-badge&color=gold)](https://github.com/zkippp/dwm_lut_fixed/stargazers)
-[![GitHub releases](https://img.shields.io/github/v/release/zkippp/dwm_lut_fixed?include_prereleases&style=for-the-badge&color=blue)](https://github.com/zkippp/dwm_lut_fixed/releases)
-[![License](https://img.shields.io/github/license/zkippp/dwm_lut_fixed?style=for-the-badge&color=green)](https://github.com/zkippp/dwm_lut_fixed/blob/master/LICENSE)
+[![GitHub stars](https://img.shields.io/github/stars/zkippp/dwm_lut_fixed?style=for-the-badge&color=gold)](https://github.com/sadlywoke/dwm_lut_fixed/stargazers)
+[![GitHub releases](https://img.shields.io/github/v/release/zkippp/dwm_lut_fixed?include_prereleases&style=for-the-badge&color=blue)](https://github.com/sadlywoke/dwm_lut_fixed/releases)
+[![License](https://img.shields.io/github/license/zkippp/dwm_lut_fixed?style=for-the-badge&color=green)](https://github.com/sadlywoke/dwm_lut_fixed/blob/master/LICENSE)
 
 Maintenance fork of the original `dwm_lut` project, updated and maintained for Windows 11 builds (24H2 and 25H2). This tool enables 3D LUT application for desktop color calibration across multiple monitors.
 
@@ -38,4 +38,4 @@ Maintenance fork of the original `dwm_lut` project, updated and maintained for W
 ## Credits
 
 - **Original Author**: [ledoge](https://github.com/ledoge/dwm_lut)
-- **Maintenance**: [zkippp](https://github.com/zkippp/dwm_lut_fixed)
+- **Maintenance**: [zkippp](https://github.com/sadlywoke/dwm_lut_fixed)
