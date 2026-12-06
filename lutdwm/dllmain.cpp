@@ -23,7 +23,6 @@
 #define RELEASE_IF_NOT_NULL(x) { if (x != NULL) { x->Release(); } }
 #define _STRINGIFY(x) #x
 #define STRINGIFY(x) _STRINGIFY(x)
-#define RESIZE(x, y) realloc(x, (y) * sizeof(*x));
 #define LOG_FILE_PATH R"(C:\DWMLOG\dwm.log)"
 #define MAX_LOG_FILE_SIZE 20 * 1024 * 1024
 // Logging stays enabled in release builds on purpose: bug reports need the log
@@ -504,23 +503,34 @@ bool ParseLUT(lutData* lut, char* filename)
 	if (file == NULL) return false;
 
 	char line[256];
-	unsigned int lutSize;
+	int lutSize = 0;
 
-	while (1)
+	while (fgets(line, sizeof(line), file))
 	{
-		if (!fgets(line, sizeof(line), file))
-		{
-			fclose(file);
-			return false;
-		}
-		if (sscanf(line, "LUT_3D_SIZE%d", &lutSize) == 1)
+		if (sscanf(line, "LUT_3D_SIZE %d", &lutSize) == 1)
 		{
 			break;
 		}
 	}
 
-	float* rawLut = (float*)malloc(lutSize * lutSize * lutSize * 4 * sizeof(float));
+	// The previous version trusted whatever the file said and used unsigned math,
+	// so a huge or negative size wrapped around and LUT_ACCESS_INDEX wrote past the
+	// buffer. DWM runs this parser on files the user drops in, so validate first.
+	// 128 is far beyond any real LUT (DisplayCAL/Resolve ship 17 to 65) and keeps a
+	// hostile file from asking DWM for gigabytes.
+	if (lutSize < 2 || lutSize > 128)
+	{
+		fclose(file);
+		return false;
+	}
 
+	const size_t entries = (size_t)lutSize * (size_t)lutSize * (size_t)lutSize;
+	float* rawLut = (float*)calloc(entries * 4, sizeof(float));
+	if (rawLut == NULL)
+	{
+		fclose(file);
+		return false;
+	}
 
 	for (int b = 0; b < lutSize; b++)
 	{
@@ -533,7 +543,7 @@ bool ParseLUT(lutData* lut, char* filename)
 					if (!fgets(line, sizeof(line), file))
 					{
 						fclose(file);
-
+						free(rawLut);
 						return false;
 					}
 					
@@ -547,7 +557,7 @@ bool ParseLUT(lutData* lut, char* filename)
 						if (sscanf(line, "%f %f %f", &red, &green, &blue) != 3)
 						{
 							fclose(file);
-
+							free(rawLut);
 							return false;
 						}
 						LUT_ACCESS_INDEX(rawLut, b, g, r, 0, lutSize) = red;
@@ -572,8 +582,7 @@ bool AddLUTs(char* folder)
 	WIN32_FIND_DATAA findData;
 
 	char path[MAX_PATH];
-	strcpy(path, folder);
-	strcat(path, "\\*");
+	if (sprintf_s(path, "%s\\*", folder) <= 0) return false;
 	HANDLE hFind = FindFirstFileA(path, &findData);
 	if (hFind == INVALID_HANDLE_VALUE) return false;
 	do
@@ -583,23 +592,41 @@ bool AddLUTs(char* folder)
 			char filePath[MAX_PATH];
 			char* fileName = findData.cFileName;
 
-			strcpy(filePath, folder);
-			strcat(filePath, "\\");
-			strcat(filePath, fileName);
-
-			luts = (lutData*)RESIZE(luts, numLuts + 1)
-			lutData* lut = &luts[numLuts];
-			if (sscanf(findData.cFileName, "%d_%d", &lut->left, &lut->top) == 2)
+			// A deep %TEMP% luts path used to overflow MAX_PATH here via strcat.
+			if (sprintf_s(filePath, "%s\\%s", folder, fileName) <= 0)
 			{
-				lut->isHdr = strstr(fileName, "hdr") != NULL;
-				if (!ParseLUT(lut, filePath))
-				{
-					LOG_ONLY_ONCE("LUT could not be parsed")
-					FindClose(hFind);
-					return false;
-				}
-				numLuts++;
+				continue;
 			}
+
+			int left = 0, top = 0;
+			if (sscanf(fileName, "%d_%d", &left, &top) != 2)
+			{
+				continue;
+			}
+
+			lutData* grown = (lutData*)realloc(luts, (size_t)(numLuts + 1) * sizeof(lutData));
+			if (grown == NULL)
+			{
+				LOG_ONLY_ONCE("Out of memory growing LUT table")
+				FindClose(hFind);
+				return false;
+			}
+			luts = grown;
+
+			lutData* lut = &luts[numLuts];
+			lut->left = left;
+			lut->top = top;
+			lut->isHdr = strstr(fileName, "hdr") != NULL;
+			lut->size = 0;
+			lut->rawLut = NULL;
+
+			if (!ParseLUT(lut, filePath))
+			{
+				LOG_ONLY_ONCE("LUT could not be parsed")
+				FindClose(hFind);
+				return false;
+			}
+			numLuts++;
 		}
 	}
 	while (FindNextFileA(hFind, &findData) != 0);
@@ -630,7 +657,11 @@ void SetLUTActive(void* target)
 {
 	if (!IsLUTActive(target))
 	{
-		lutTargets = (void**)RESIZE(lutTargets, numLutTargets + 1)
+		// The old code called realloc() straight into the global: on failure the
+		// original block leaked and the next line wrote through NULL.
+		void** grown = (void**)realloc(lutTargets, (size_t)(numLutTargets + 1) * sizeof(void*));
+		if (grown == NULL) return;
+		lutTargets = grown;
 		lutTargets[numLutTargets++] = target;
 	}
 }
@@ -642,7 +673,16 @@ void UnsetLUTActive(void* target)
 		if (lutTargets[i] == target)
 		{
 			lutTargets[i] = lutTargets[--numLutTargets];
-			lutTargets = (void**)RESIZE(lutTargets, numLutTargets)
+			if (numLutTargets == 0)
+			{
+				free(lutTargets);
+				lutTargets = NULL;
+			}
+			else
+			{
+				void** shrunk = (void**)realloc(lutTargets, (size_t)numLutTargets * sizeof(void*));
+				if (shrunk != NULL) lutTargets = shrunk;
+			}
 			return;
 		}
 	}
@@ -1011,7 +1051,13 @@ void UninitializeStuff()
 		}
 	}
 	free(luts);
+	luts = NULL;
 	free(lutTargets);
+	lutTargets = NULL;
+	// Counters must be cleared too, otherwise a second UninitializeStuff (or a
+	// stale render callback) walks freed memory.
+	numLuts = 0;
+	numLutTargets = 0;
 }
 
 
@@ -1031,7 +1077,7 @@ bool RenderLUT(void* cOverlayContext, ID3D11Texture2D* backBuffer, struct tagREC
 	{
 		index = 0;
 	}
-	else if (newBackBufferDesc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT || newBackBufferDesc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT)
+	else if (newBackBufferDesc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT)
 	{
 		index = 1;
 
