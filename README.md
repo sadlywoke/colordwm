@@ -6,6 +6,8 @@
 
 Apply 3D LUT color calibration to your whole Windows desktop - per monitor, on every modern Windows 11 build.
 
+Current Version: v1.0.9
+
 A maintained fork of [ledoge/dwm_lut](https://github.com/ledoge/dwm_lut), kept alive through every DWM change Microsoft ships.
 
 ## Why this fork
