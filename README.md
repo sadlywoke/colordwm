@@ -1,42 +1,59 @@
-# dwm_lut_fixed
+# colordwm
 
-[![Stars](https://img.shields.io/github/stars/sadlywoke/dwm_lut_fixed?style=for-the-badge&color=gold)](https://github.com/sadlywoke/dwm_lut_fixed/stargazers)
-[![Release](https://img.shields.io/github/v/release/sadlywoke/dwm_lut_fixed?style=for-the-badge&color=blue)](https://github.com/sadlywoke/dwm_lut_fixed/releases)
-[![License](https://img.shields.io/github/license/sadlywoke/dwm_lut_fixed?style=for-the-badge&color=green)](https://github.com/sadlywoke/dwm_lut_fixed/blob/master/LICENSE)
+[![Stars](https://img.shields.io/github/stars/sadlywoke/colordwm?style=for-the-badge&color=gold)](https://github.com/sadlywoke/colordwm/stargazers)
+[![Release](https://img.shields.io/github/v/release/sadlywoke/colordwm?style=for-the-badge&color=blue)](https://github.com/sadlywoke/colordwm/releases)
+[![License](https://img.shields.io/github/license/sadlywoke/colordwm?style=for-the-badge&color=green)](https://github.com/sadlywoke/colordwm/blob/master/LICENSE)
 
-Apply 3D LUT color calibration to your whole Windows desktop — per monitor, on every modern Windows 11 build.
+Apply 3D LUT color calibration to your whole Windows desktop - per monitor, on every modern Windows 11 build.
 
-A maintained fork of [ledoge/dwm_lut](https://github.com/ledoge/dwm_lut), kept working after Microsoft kept changing DWM.
+A maintained fork of [ledoge/dwm_lut](https://github.com/ledoge/dwm_lut), kept alive through every DWM change Microsoft ships.
 
 ## Why this fork
 
-- **Works on 25H2, 24H2 and 23H2** — offsets and hook logic updated per build.
-- **Multi-monitor and multi-GPU** — every display gets its own LUT, reliably.
-- **HDR/SDR aware** — handles switching and primary context matching correctly.
-- **Survives fullscreen** — patches `OverlayTestMode` (MPO/DirectFlip) so LUTs don't drop out in games and video.
-- **Real `.cube` parser** — handles DisplayCAL output, negative values and float data.
+- **Works on 26H2, 25H2, 24H2 and 23H2** - signatures and hooks are rebuilt per DWM revision, not per marketing name.
+- **Multi-monitor and multi-GPU** - every display gets its own LUT, reliably.
+- **HDR/SDR aware** - handles switching and primary context matching correctly.
+- **Survives fullscreen** - patches `OverlayTestMode` (MPO/DirectFlip) so LUTs don't drop out in games and video.
+- **Real `.cube` parser** - handles DisplayCAL and Resolve output, negative values, float data.
+- **Crash-safe hooks** - a bad frame is skipped instead of taking down the compositor.
 
 ## Quick start
 
-1. Grab the latest build from [Releases](https://github.com/sadlywoke/dwm_lut_fixed/releases).
+1. Grab the latest build from [Releases](https://github.com/sadlywoke/colordwm/releases).
 2. Install the [Visual C++ runtime](https://www.techpowerup.com/download/visual-c-redistributable-runtime-package-all-in-one/) if the app won't start.
-3. Run `DwmLutGUI.exe`, assign a `.cube` file to each monitor, enable autostart if you want it applied at logon.
+3. Run `DwmLutGUI.exe`, assign a `.cube` to each monitor, hit **Apply**. Enable autostart to apply it at logon.
+
+If the app reports *"Failed to load or initialize DLL"*, your Windows build changed DWM again - open an issue with your build number.
+
+## Found a bug?
+
+Open an issue: **[github.com/sadlywoke/colordwm/issues](https://github.com/sadlywoke/colordwm/issues)**
+
+Please include:
+
+- Windows build number (`winver`, e.g. `10.0.26300.9974`)
+- GPU and driver version
+- What you were doing when it broke (HDR toggle, fullscreen game, resolution change, monitor unplug...)
+- `C:\DWMLOG\dwm.log` if it exists - it records which DWM functions were hooked
+
+Reports without a build number can't be fixed, since every offset is build-specific.
 
 ## Build from source
 
+Requires **Visual Studio 2022** (Desktop development with C++) and [vcpkg](https://github.com/microsoft/vcpkg) for `minhook`.
+
 ```powershell
-git clone https://github.com/sadlywoke/dwm_lut_fixed
-cd dwm_lut_fixed
-.\vcpkg\vcpkg.exe integrate install
+git clone https://github.com/sadlywoke/colordwm
+cd colordwm
 ```
 
-Then open `lutdwm.sln` in **Visual Studio 2022** (Desktop development with C++) and build **x64 / Release**.
+Open `lutdwm.sln`, build **x64 / Release**. The GUI project targets .NET Framework 4.8.
 
 ## Links
 
-- **Releases**: [sadlywoke/dwm_lut_fixed/releases](https://github.com/sadlywoke/dwm_lut_fixed/releases)
+- **Releases**: [sadlywoke/colordwm/releases](https://github.com/sadlywoke/colordwm/releases)
 - **Internals**: [DOCUMENTATION.md](DOCUMENTATION.md)
-- **Community**: [Discord]([https://discord.gg/Y9Zcf8jGAN](https://discord.gg/4NZQwWtdv6))
+- **Community**: [Discord](https://discord.gg/4NZQwWtdv6)
 
 ## Credits
 

@@ -273,7 +273,7 @@ namespace DwmLutGUI
                     ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12 | (SecurityProtocolType)3072; // TLS 1.2 + 1.3
                     using (var client = new WebClient())
                     {
-                        string content = client.DownloadString("https://raw.githubusercontent.com/sadlywoke/dwm_lut_fixed/master/README.md");
+                        string content = client.DownloadString("https://raw.githubusercontent.com/sadlywoke/colordwm/master/README.md");
                         var match = Regex.Match(content, @"Current Version: ([v\d\.\w_]+)");
                         if (match.Success)
                         {
@@ -294,7 +294,7 @@ namespace DwmLutGUI
 
                                         if (result == System.Windows.MessageBoxResult.Yes)
                                         {
-                                            Process.Start(new ProcessStartInfo($"https://github.com/sadlywoke/dwm_lut_fixed/releases/tag/{latestTag}") { UseShellExecute = true });
+                                            Process.Start(new ProcessStartInfo($"https://github.com/sadlywoke/colordwm/releases/tag/{latestTag}") { UseShellExecute = true });
                                         }
                                     });
                                 }

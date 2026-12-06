@@ -26,7 +26,9 @@
 #define RESIZE(x, y) realloc(x, (y) * sizeof(*x));
 #define LOG_FILE_PATH R"(C:\DWMLOG\dwm.log)"
 #define MAX_LOG_FILE_SIZE 20 * 1024 * 1024
-#ifdef _DEBUG
+// Logging stays enabled in release builds on purpose: bug reports need the log
+// (see README "Found a bug?"). LOG_ONLY_ONCE keeps it to one line per site.
+#if defined(_DEBUG) || 1
 #define DEBUG_MODE true
 #else
 #define DEBUG_MODE false
@@ -92,6 +94,7 @@
 #if DEBUG_MODE == true
 void log_to_file(const char* log_buf)
 {
+	CreateDirectoryA("C:\\DWMLOG", NULL);
 	FILE* pFile = fopen(LOG_FILE_PATH, "a");
 	if (pFile == NULL)
 	{
@@ -248,6 +251,15 @@ const unsigned char COverlayContext_Present_bytes_w11_25h2[] = {
 	0x40, 0x55, 0x53, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57, 0x48, 0x8D, 0x6C,
 	0x24, 0xF9, 0x48, 0x81, 0xEC, 0xF8, 0x00, 0x00, 0x00, 0x48, 0x8B, 0x05,
 	'?', '?', '?', '?', 0x48, 0x33, 0xC4, 0x48, 0x89, 0x45, 0xEF, 0x4C, 0x8B, 0x65, '?', 0x48, 0x8B, 0xD9
+};
+
+// Builds 26100.9xxx / 26200+ / 26300 (25H2 & 26H2 enablement packages) shifted
+// the COverlayContext::Present stack frame from 0xF8 to 0x98 and load r13
+// instead of r12. Same prologue shape otherwise.
+const unsigned char COverlayContext_Present_bytes_w11_25h2b[] = {
+	0x40, 0x55, 0x53, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57, 0x48, 0x8D, 0x6C,
+	0x24, 0xF9, 0x48, 0x81, 0xEC, 0x98, 0x00, 0x00, 0x00, 0x48, 0x8B, 0x05,
+	'?', '?', '?', '?', 0x48, 0x33, 0xC4, 0x48, 0x89, 0x45, 0xEF, 0x4C, 0x8B, 0x6D, '?', 0x48, 0x8B, 0xF9
 };
 
 
@@ -1148,7 +1160,7 @@ bool RenderLUT(void* cOverlayContext, ID3D11Texture2D* backBuffer, struct tagREC
 	return true;
 }
 
-bool ApplyLUT(void* cOverlayContext, IDXGISwapChain* swapChain, struct tagRECT* rects, int numRects)
+bool ApplyLUT_impl(void* cOverlayContext, IDXGISwapChain* swapChain, struct tagRECT* rects, int numRects)
 {
 	try
 	{
@@ -1183,7 +1195,7 @@ bool ApplyLUT(void* cOverlayContext, IDXGISwapChain* swapChain, struct tagRECT* 
 }
 
 
-bool ApplyLUTDirect(void* cOverlayContext, ID3D11Texture2D* backBuffer, struct tagRECT* rects, int numRects)
+bool ApplyLUTDirect_impl(void* cOverlayContext, ID3D11Texture2D* backBuffer, struct tagRECT* rects, int numRects)
 {
 	try
 	{
@@ -1206,6 +1218,34 @@ bool ApplyLUTDirect(void* cOverlayContext, ID3D11Texture2D* backBuffer, struct t
 		std::stringstream ex_message;
 		ex_message << "Exception caught at line " << __LINE__ << std::endl;
 		LOG_ONLY_ONCE(ex_message.str().c_str())
+		return false;
+	}
+}
+
+// Fail-safe wrappers: a bad buffer/pointer inside DWM must never take down the
+// compositor. C++ catch() does not intercept access violations, __except does.
+bool ApplyLUT(void* cOverlayContext, IDXGISwapChain* swapChain, struct tagRECT* rects, int numRects)
+{
+	__try
+	{
+		return ApplyLUT_impl(cOverlayContext, swapChain, rects, numRects);
+	}
+	__except (EXCEPTION_EXECUTE_HANDLER)
+	{
+		LOG_ONLY_ONCE("ApplyLUT: access violation caught, frame skipped")
+		return false;
+	}
+}
+
+bool ApplyLUTDirect(void* cOverlayContext, ID3D11Texture2D* backBuffer, struct tagRECT* rects, int numRects)
+{
+	__try
+	{
+		return ApplyLUTDirect_impl(cOverlayContext, backBuffer, rects, numRects);
+	}
+	__except (EXCEPTION_EXECUTE_HANDLER)
+	{
+		LOG_ONLY_ONCE("ApplyLUTDirect: access violation caught, frame skipped")
 		return false;
 	}
 }
@@ -1603,14 +1643,12 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD fdwReason, LPVOID lpReserved)
 				for (size_t i = 0; i <= moduleInfo.SizeOfImage - sizeof COverlayContext_OverlaysEnabled_bytes_w11_25h2; i++)
 				{
 					unsigned char* address = (unsigned char*)dwmcore + i;
-					if (!COverlayContext_Present_orig_24h2 && sizeof COverlayContext_Present_bytes_w11_25h2 <= moduleInfo.
+					if (!COverlayContext_Present_orig_24h2 && ((sizeof COverlayContext_Present_bytes_w11_25h2 <= moduleInfo.
 						SizeOfImage - i && !aob_match_inverse(address, COverlayContext_Present_bytes_w11_25h2,
 							sizeof COverlayContext_Present_bytes_w11_25h2))
-					{
-						COverlayContext_Present_orig_24h2 = (COverlayContext_Present_24h2_t*)address;
-						COverlayContext_Present_real_orig_24h2 = COverlayContext_Present_orig_24h2;
-					}
-					else if (!COverlayContext_Present_orig_24h2 && sizeof COverlayContext_Present_bytes_w11_25h2 <= moduleInfo.SizeOfImage - i && !aob_match_inverse(address, COverlayContext_Present_bytes_w11_25h2, sizeof COverlayContext_Present_bytes_w11_25h2))
+						|| (sizeof COverlayContext_Present_bytes_w11_25h2b <= moduleInfo.SizeOfImage - i &&
+							!aob_match_inverse(address, COverlayContext_Present_bytes_w11_25h2b,
+								sizeof COverlayContext_Present_bytes_w11_25h2b))))
 					{
 						COverlayContext_Present_orig_24h2 = (COverlayContext_Present_24h2_t*)address;
 						COverlayContext_Present_real_orig_24h2 = COverlayContext_Present_orig_24h2;
@@ -1653,16 +1691,11 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD fdwReason, LPVOID lpReserved)
 						int rip_offset = *(int*)(address + 2);
 						g_pOverlayTestMode = (int*)(address + 7 + rip_offset);
 
-
-
-						const unsigned char flipMatch[] = { 0x48, 0x8D, 0x05 };
-						for (int j = 0; j < 500; j++) {
-							unsigned char* fAddr = address + j;
-							if (!memcmp(fAddr, flipMatch, 3)) {
-								CCompSwapChain_IsCandidateIndependentFlipCompatible_orig = (CCompSwapChain_IsCandidateIndependentFlipCompatible_t*)fAddr;
-								break;
-							}
-						}
+						// NOTE: the old "48 8D 05 within 500 bytes" heuristic used to hook
+						// CCompSwapChain::IsCandidateIndependentFlipCompatible on 26200.
+						// That symbol does not exist in 26100.9xxx/26300 (DWM refactor), so the
+						// heuristic hooked a random `lea rax,[rip+x]` mid-function and corrupted
+						// the compositor. Only hook what is verified to be a real function.
 					}
 					if (COverlayContext_Present_orig_24h2 && COverlayContext_IsCandidateDirectFlipCompatible_orig_24h2 &&
 						COverlayContext_OverlaysEnabled_orig)
