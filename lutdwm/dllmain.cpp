@@ -1307,132 +1307,152 @@ COverlayContext_Present_t* COverlayContext_Present_real_orig = NULL;
 COverlayContext_Present_24h2_t* COverlayContext_Present_orig_24h2 = NULL;
 COverlayContext_Present_24h2_t* COverlayContext_Present_real_orig_24h2 = NULL;
 
+// Present hook body, kept as its own function so it can be wrapped in SEH:
+// an access violation inside DWM must skip the frame, not kill the compositor.
+static void ApplyLUTInPresent_24h2(void* self, void* overlaySwapChain, rectVec* rectVec)
+{
+	if (!rectVec || !rectVec->start)
+	{
+		LOG_ONLY_ONCE("Present hook: no dirty rects, skipping")
+		return;
+	}
+
+	LOG_ONLY_ONCE("I am inside COverlayContext::Present hook inside the main if condition")
+	std::stringstream overlay_swapchain_message;
+	overlay_swapchain_message << "OverlaySwapChain address: 0x" << std::hex << overlaySwapChain
+		<< " -- windows 11 25h2: " << isWindows11_25h2
+		<< " -- windows 11 24h2: " << isWindows11_24h2
+		<< " -- " << "windows 11: " << isWindows11;
+	LOG_ONLY_ONCE(overlay_swapchain_message.str().c_str())
+
+	if (isWindows11_25h2)
+	{
+		bool success = false;
+
+		ID3D11Texture2D* backBuffer = GetBackBuffer_25H2(overlaySwapChain);
+		if (backBuffer)
+		{
+			if (ApplyLUTDirect(self, backBuffer, rectVec->start, rectVec->end - rectVec->start))
+			{
+				SetLUTActive(self);
+				success = true;
+			}
+			backBuffer->Release();
+		}
+
+		if (!success)
+		{
+			if (g_DynamicSwapChainOffset != -1)
+			{
+				IDXGISwapChain* swapChain = *(IDXGISwapChain**)((unsigned char*)overlaySwapChain + g_DynamicSwapChainOffset);
+				if (swapChain != NULL && !IsBadReadPtr(swapChain, 8))
+				{
+					if (ApplyLUT(self, swapChain, rectVec->start, rectVec->end - rectVec->start))
+					{
+						SetLUTActive(self);
+						success = true;
+					}
+				}
+			}
+
+			if (!success)
+			{
+				for (int off = 0x80; off < 0x240; off += 8)
+				{
+					void* ptr = *(void**)((unsigned char*)overlaySwapChain + off);
+					if (ptr != NULL && !IsBadReadPtr(ptr, 8))
+					{
+						void* vtable = *(void**)ptr;
+						if (vtable != NULL)
+						{
+							IDXGISwapChain* swapChain = (IDXGISwapChain*)ptr;
+
+							if (ApplyLUT(self, swapChain, rectVec->start, rectVec->end - rectVec->start))
+							{
+								g_DynamicSwapChainOffset = off;
+								SetLUTActive(self);
+								success = true;
+								break;
+							}
+						}
+					}
+				}
+			}
+		}
+
+		if (!success)
+		{
+			UnsetLUTActive(self);
+		}
+	}
+	else
+	{
+
+	bool hwProtected = false;
+	if (isWindows11_24h2)
+		hwProtected = *((bool*)overlaySwapChain + IOverlaySwapChain_HardwareProtected_offset_w11_24h2);
+	else if (isWindows11)
+		hwProtected = *((bool*)overlaySwapChain + IOverlaySwapChain_HardwareProtected_offset_w11);
+	else
+		hwProtected = *((bool*)overlaySwapChain + IOverlaySwapChain_HardwareProtected_offset);
+
+	if (hwProtected)
+	{
+		LOG_ONLY_ONCE("Hardware protected - unsetting LUT active")
+		UnsetLUTActive(self);
+	}
+	else
+	{
+		IDXGISwapChain* swapChain = NULL;
+
+		if (isWindows11_24h2)
+		{
+			LOG_ONLY_ONCE("Gathering IDXGISwapChain pointer")
+			swapChain = *(IDXGISwapChain**)((unsigned char*)overlaySwapChain +
+				IOverlaySwapChain_IDXGISwapChain_offset_w11_24h2);
+		}
+		else if (isWindows11)
+		{
+			LOG_ONLY_ONCE("Gathering IDXGISwapChain pointer")
+			int sub_from_legacy_swapchain = *(int*)((unsigned char*)overlaySwapChain - 4);
+			void* real_overlay_swap_chain = (unsigned char*)overlaySwapChain - sub_from_legacy_swapchain -
+				0x1b0;
+			swapChain = *(IDXGISwapChain**)((unsigned char*)real_overlay_swap_chain +
+				IOverlaySwapChain_IDXGISwapChain_offset_w11);
+		}
+		else
+		{
+			swapChain = *(IDXGISwapChain**)((unsigned char*)overlaySwapChain +
+				IOverlaySwapChain_IDXGISwapChain_offset);
+		}
+
+		if (swapChain != NULL && ApplyLUT(self, swapChain, rectVec->start, rectVec->end - rectVec->start))
+		{
+			LOG_ONLY_ONCE("Setting LUTactive")
+			SetLUTActive(self);
+		}
+		else
+		{
+			LOG_ONLY_ONCE("Un-setting LUTactive")
+			UnsetLUTActive(self);
+		}
+	}
+	}
+}
+
 long long COverlayContext_Present_hook_24h2(void* self, void* overlaySwapChain, unsigned int a3, rectVec* rectVec,
 	int a5, void* a6, bool a7)
 {
 	if (_ReturnAddress() < (void*)COverlayContext_Present_real_orig_24h2 || isWindows11_24h2 || isWindows11_25h2)
 	{
-			LOG_ONLY_ONCE("I am inside COverlayContext::Present hook inside the main if condition")
-			std::stringstream overlay_swapchain_message;
-			overlay_swapchain_message << "OverlaySwapChain address: 0x" << std::hex << overlaySwapChain
-				<< " -- windows 11 25h2: " << isWindows11_25h2
-				<< " -- windows 11 24h2: " << isWindows11_24h2
-				<< " -- " << "windows 11: " << isWindows11;
-			LOG_ONLY_ONCE(overlay_swapchain_message.str().c_str())
-
-			if (isWindows11_25h2)
-			{
-				bool success = false;
-
-				ID3D11Texture2D* backBuffer = GetBackBuffer_25H2(overlaySwapChain);
-				if (backBuffer)
-				{
-					if (ApplyLUTDirect(self, backBuffer, rectVec->start, rectVec->end - rectVec->start))
-					{
-						SetLUTActive(self);
-						success = true;
-					}
-					backBuffer->Release();
-				}
-
-				if (!success)
-				{
-					if (g_DynamicSwapChainOffset != -1)
-					{
-						IDXGISwapChain* swapChain = *(IDXGISwapChain**)((unsigned char*)overlaySwapChain + g_DynamicSwapChainOffset);
-						if (swapChain != NULL && !IsBadReadPtr(swapChain, 8))
-						{
-							if (ApplyLUT(self, swapChain, rectVec->start, rectVec->end - rectVec->start))
-							{
-								SetLUTActive(self);
-								success = true;
-							}
-						}
-					}
-
-					if (!success)
-					{
-						for (int off = 0x80; off < 0x240; off += 8)
-						{
-							void* ptr = *(void**)((unsigned char*)overlaySwapChain + off);
-							if (ptr != NULL && !IsBadReadPtr(ptr, 8))
-							{
-								void* vtable = *(void**)ptr;
-								if (vtable != NULL)
-								{
-									IDXGISwapChain* swapChain = (IDXGISwapChain*)ptr;
-
-									if (ApplyLUT(self, swapChain, rectVec->start, rectVec->end - rectVec->start))
-									{
-										g_DynamicSwapChainOffset = off;
-										SetLUTActive(self);
-										success = true;
-										break;
-									}
-								}
-							}
-						}
-					}
-				}
-
-				if (!success)
-				{
-					UnsetLUTActive(self);
-				}
-			}
-			else
-			{
-
-			bool hwProtected = false;
-			if (isWindows11_24h2)
-				hwProtected = *((bool*)overlaySwapChain + IOverlaySwapChain_HardwareProtected_offset_w11_24h2);
-			else if (isWindows11)
-				hwProtected = *((bool*)overlaySwapChain + IOverlaySwapChain_HardwareProtected_offset_w11);
-			else
-				hwProtected = *((bool*)overlaySwapChain + IOverlaySwapChain_HardwareProtected_offset);
-
-			if (hwProtected)
-			{
-				LOG_ONLY_ONCE("Hardware protected - unsetting LUT active")
-				UnsetLUTActive(self);
-			}
-			else
-			{
-				IDXGISwapChain* swapChain = NULL;
-
-				if (isWindows11_24h2)
-				{
-					LOG_ONLY_ONCE("Gathering IDXGISwapChain pointer")
-					swapChain = *(IDXGISwapChain**)((unsigned char*)overlaySwapChain +
-						IOverlaySwapChain_IDXGISwapChain_offset_w11_24h2);
-				}
-				else if (isWindows11)
-				{
-					LOG_ONLY_ONCE("Gathering IDXGISwapChain pointer")
-					int sub_from_legacy_swapchain = *(int*)((unsigned char*)overlaySwapChain - 4);
-					void* real_overlay_swap_chain = (unsigned char*)overlaySwapChain - sub_from_legacy_swapchain -
-						0x1b0;
-					swapChain = *(IDXGISwapChain**)((unsigned char*)real_overlay_swap_chain +
-						IOverlaySwapChain_IDXGISwapChain_offset_w11);
-				}
-				else
-				{
-					swapChain = *(IDXGISwapChain**)((unsigned char*)overlaySwapChain +
-						IOverlaySwapChain_IDXGISwapChain_offset);
-				}
-
-				if (swapChain != NULL && ApplyLUT(self, swapChain, rectVec->start, rectVec->end - rectVec->start))
-				{
-					LOG_ONLY_ONCE("Setting LUTactive")
-					SetLUTActive(self);
-				}
-				else
-				{
-					LOG_ONLY_ONCE("Un-setting LUTactive")
-					UnsetLUTActive(self);
-				}
-			}
-			}
+		__try
+		{
+			ApplyLUTInPresent_24h2(self, overlaySwapChain, rectVec);
+		}
+		__except (EXCEPTION_EXECUTE_HANDLER)
+		{
+			LOG_ONLY_ONCE("Present hook: access violation caught, frame skipped")
+		}
 	}
 
 	return COverlayContext_Present_orig_24h2(self, overlaySwapChain, a3, rectVec, a5, a6, a7);
