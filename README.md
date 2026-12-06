@@ -20,10 +20,6 @@ Maintenance fork of the original `dwm_lut` project, updated and maintained for W
 - **Releases**: [Download Latest](https://github.com/zkippp/dwm_lut_fixed/releases)
 - **Technical Info**: [Documentation](https://github.com/zkippp/dwm_lut_fixed/wiki)
 
-## Support the project
-
-[![Ko-fi](https://img.shields.io/badge/Ko--fi-F16061?style=for-the-badge&logo=ko-fi&logoColor=white)](https://ko-fi.com/zkippp)
-
 ## Dependencies
 
 - **Visual C++ Runtime**: [AIO Redistributable](https://www.techpowerup.com/download/visual-c-redistributable-runtime-package-all-in-one/)
