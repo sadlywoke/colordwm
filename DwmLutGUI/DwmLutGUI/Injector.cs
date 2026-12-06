@@ -151,90 +151,111 @@ namespace DwmLutGUI
         {
             ElevatePrivilege();
 
-            bool copied = false;
-            for (int attempt = 0; attempt < 20; attempt++)
+            // Everything below runs with an impersonated SYSTEM token. If any step
+            // threw, the thread used to stay SYSTEM for the rest of the process
+            // lifetime, so the whole body is guarded and the token is reverted in
+            // finally no matter how we leave.
+            try
+            {
+                bool copied = false;
+                for (int attempt = 0; attempt < 20; attempt++)
+                {
+                    try
+                    {
+                        File.Copy(AppDomain.CurrentDomain.BaseDirectory + DllName, DllPath, true);
+                        copied = true;
+                        break;
+                    }
+                    catch (IOException)
+                    {
+                        System.Threading.Thread.Sleep(50);
+                    }
+                }
+
+                if (!copied)
+                {
+                    // Fallback to try copying one last time, let it throw the real error if it fails
+                    File.Copy(AppDomain.CurrentDomain.BaseDirectory + DllName, DllPath, true);
+                }
+
+                ClearPermissions(DllPath);
+
+                if (Directory.Exists(LutsPath))
+                {
+                    Directory.Delete(LutsPath, true);
+                }
+
+                Directory.CreateDirectory(LutsPath);
+                ClearPermissions(LutsPath);
+
+                foreach (var monitor in monitors)
+                {
+                    if (!string.IsNullOrEmpty(monitor.SdrLutPath))
+                    {
+                        var dest = LutsPath + monitor.Position.Replace(',', '_') + ".cube";
+                        CopyOrConvertLut(monitor.SdrLutPath, dest);
+                    }
+
+                    if (string.IsNullOrEmpty(monitor.HdrLutPath)) continue;
+                    {
+                        var dest = LutsPath + monitor.Position.Replace(',', '_') + "_hdr.cube";
+                        CopyOrConvertLut(monitor.HdrLutPath, dest);
+                    }
+                }
+
+                var failed = false;
+                var bytes = Encoding.ASCII.GetBytes(DllPath);
+                foreach (var dwm in Process.GetProcessesByName("dwm"))
+                {
+                    try
+                    {
+                        var address = VirtualAllocEx(dwm.Handle, IntPtr.Zero, (UIntPtr)bytes.Length,
+                            AllocationType.Reserve | AllocationType.Commit, MemoryProtection.ReadWrite);
+                        if (address == IntPtr.Zero)
+                        {
+                            failed = true;
+                            continue;
+                        }
+
+                        WriteProcessMemory(dwm.Handle, address, bytes, (UIntPtr)bytes.Length, out _);
+                        var thread = CreateRemoteThread(dwm.Handle, IntPtr.Zero, 0, LoadlibraryA, address, 0, out _);
+                        WaitForSingleObject(thread, uint.MaxValue);
+
+                        GetExitCodeThread(thread, out var exitCode);
+                        if (exitCode == 0)
+                        {
+                            failed = true;
+                        }
+
+                        CloseHandle(thread);
+                        VirtualFreeEx(dwm.Handle, address, 0, FreeType.Release);
+                    }
+                    finally
+                    {
+                        dwm.Dispose();
+                    }
+                }
+
+                if (failed)
+                {
+                    File.Delete(DllPath);
+                    throw new Exception(
+                        "Failed to load or initialize DLL. This probably means that a LUT file is malformed or that DWM got updated.");
+                }
+            }
+            finally
             {
                 try
                 {
-                    File.Copy(AppDomain.CurrentDomain.BaseDirectory + DllName, DllPath, true);
-                    copied = true;
-                    break;
+                    if (Directory.Exists(LutsPath))
+                    {
+                        Directory.Delete(LutsPath, true);
+                    }
                 }
-                catch (IOException)
-                {
-                    System.Threading.Thread.Sleep(50);
-                }
-            }
+                catch { }
 
-            if (!copied)
-            {
-                // Fallback to try copying one last time, let it throw the real error if it fails
-                File.Copy(AppDomain.CurrentDomain.BaseDirectory + DllName, DllPath, true);
-            }
-
-            ClearPermissions(DllPath);
-
-            if (Directory.Exists(LutsPath))
-            {
-                Directory.Delete(LutsPath, true);
-            }
-
-            Directory.CreateDirectory(LutsPath);
-            ClearPermissions(LutsPath);
-
-            foreach (var monitor in monitors)
-            {
-                if (!string.IsNullOrEmpty(monitor.SdrLutPath))
-                {
-                    var dest = LutsPath + monitor.Position.Replace(',', '_') + ".cube";
-                    CopyOrConvertLut(monitor.SdrLutPath, dest);
-                }
-
-                if (string.IsNullOrEmpty(monitor.HdrLutPath)) continue;
-                {
-                    var dest = LutsPath + monitor.Position.Replace(',', '_') + "_hdr.cube";
-                    CopyOrConvertLut(monitor.HdrLutPath, dest);
-                }
-            }
-
-            var failed = false;
-            var bytes = Encoding.ASCII.GetBytes(DllPath);
-            var dwmInstances = Process.GetProcessesByName("dwm");
-            foreach (var dwm in dwmInstances)
-            {
-                var address = VirtualAllocEx(dwm.Handle, IntPtr.Zero, (UIntPtr)bytes.Length,
-                    AllocationType.Reserve | AllocationType.Commit, MemoryProtection.ReadWrite);
-                WriteProcessMemory(dwm.Handle, address, bytes, (UIntPtr)bytes.Length, out _);
-                var thread = CreateRemoteThread(dwm.Handle, IntPtr.Zero, 0, LoadlibraryA, address, 0, out _);
-                WaitForSingleObject(thread, uint.MaxValue);
-
-                GetExitCodeThread(thread, out var exitCode);
-                if (exitCode == 0)
-                {
-                    failed = true;
-                }
-
-                CloseHandle(thread);
-                VirtualFreeEx(dwm.Handle, address, 0, FreeType.Release);
-
-                dwm.Dispose();
-            }
-
-            Directory.Delete(LutsPath, true);
-            
-
-            if (!failed)
-            {
                 RevertToSelf();
-                return;
             }
-
-            File.Delete(DllPath);
-
-            RevertToSelf();
-
-            throw new Exception(
-                "Failed to load or initialize DLL. This probably means that a LUT file is malformed or that DWM got updated.");
         }
 
         public static void Uninject()
@@ -248,50 +269,60 @@ namespace DwmLutGUI
             catch { }
 
             var dwmInstances = Process.GetProcessesByName("dwm");
-            foreach (var dwm in dwmInstances)
+            try
             {
-                System.Diagnostics.ProcessModuleCollection modules = null;
-                for (int attempt = 0; attempt < 10; attempt++)
+                foreach (var dwm in dwmInstances)
                 {
                     try
                     {
-                        modules = dwm.Modules;
-                        break;
-                    }
-                    catch
-                    {
-                        System.Threading.Thread.Sleep(100);
-                    }
-                }
-
-                if (modules != null)
-                {
-                    foreach (ProcessModule module in modules)
-                    {
-                        try
+                        System.Diagnostics.ProcessModuleCollection modules = null;
+                        for (int attempt = 0; attempt < 10; attempt++)
                         {
-                            if (module.ModuleName == DllName)
+                            try
                             {
-                                var thread = CreateRemoteThread(dwm.Handle, IntPtr.Zero, 0, FreeLibrary, module.BaseAddress,
-                                    0, out _);
-                                WaitForSingleObject(thread, uint.MaxValue);
-                                CloseHandle(thread);
+                                modules = dwm.Modules;
+                                break;
+                            }
+                            catch
+                            {
+                                System.Threading.Thread.Sleep(100);
                             }
                         }
-                        catch { }
-                        finally
+
+                        if (modules != null)
                         {
-                            module.Dispose();
+                            foreach (ProcessModule module in modules)
+                            {
+                                try
+                                {
+                                    if (module.ModuleName == DllName)
+                                    {
+                                        var thread = CreateRemoteThread(dwm.Handle, IntPtr.Zero, 0, FreeLibrary,
+                                            module.BaseAddress, 0, out _);
+                                        WaitForSingleObject(thread, uint.MaxValue);
+                                        CloseHandle(thread);
+                                    }
+                                }
+                                catch { }
+                                finally
+                                {
+                                    module.Dispose();
+                                }
+                            }
                         }
                     }
+                    finally
+                    {
+                        dwm.Dispose();
+                    }
                 }
-
-                dwm.Dispose();
             }
-
-            if (elevated)
+            finally
             {
-                RevertToSelf();
+                if (elevated)
+                {
+                    RevertToSelf();
+                }
             }
 
             try
@@ -307,9 +338,23 @@ namespace DwmLutGUI
                 CreationDisposition.OpenExisting,
                 FlagsAndAttributes.FileAttributeNormal | FlagsAndAttributes.FileFlagBackupSemantics,
                 IntPtr.Zero);
-            SetSecurityInfo(hFile, SeObjectType.SeFileObject, SecurityInformation.DaclSecurityInformation, IntPtr.Zero,
-                IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
-            CloseHandle(hFile);
+
+            // CreateFile returns INVALID_HANDLE_VALUE (-1) on failure; the old code
+            // passed that straight into SetSecurityInfo and CloseHandle.
+            if (hFile == IntPtr.Zero || hFile == new IntPtr(-1))
+            {
+                return;
+            }
+
+            try
+            {
+                SetSecurityInfo(hFile, SeObjectType.SeFileObject, SecurityInformation.DaclSecurityInformation, IntPtr.Zero,
+                    IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+            }
+            finally
+            {
+                CloseHandle(hFile);
+            }
         }
 
         [DllImport("kernel32.dll")]
