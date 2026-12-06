@@ -317,7 +317,7 @@ namespace DwmLutGUI
 
         private void DiscordButton_Click(object sender, RoutedEventArgs e)
         {
-            Process.Start(new ProcessStartInfo("https://discord.gg/R9CV5Gzq") { UseShellExecute = true });
+            Process.Start(new ProcessStartInfo("https://discord.gg/4NZQwWtdv6") { UseShellExecute = true });
         }
 
         private void SdrLutBrowse_Click(object sender, RoutedEventArgs e)
