@@ -36,7 +36,7 @@ Then open `lutdwm.sln` in **Visual Studio 2022** (Desktop development with C++) 
 
 - **Releases**: [sadlywoke/dwm_lut_fixed/releases](https://github.com/sadlywoke/dwm_lut_fixed/releases)
 - **Internals**: [DOCUMENTATION.md](DOCUMENTATION.md)
-- **Community**: [Discord](https://discord.gg/Y9Zcf8jGAN)
+- **Community**: [Discord]([https://discord.gg/Y9Zcf8jGAN](https://discord.gg/4NZQwWtdv6))
 
 ## Credits
 
