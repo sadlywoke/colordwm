@@ -7,15 +7,14 @@ Wants=network-online.target
 Type=simple
 User=colordwm
 Group=colordwm
-ExecStart=/usr/local/bin/colordwm-analytics -domain=bblab.lol -data=/var/lib/colordwm-analytics
+ExecStart=/usr/local/bin/colordwm-analytics -listen=127.0.0.1:8080 -behind-cloudflare -data=/var/lib/colordwm-analytics
 EnvironmentFile=/etc/colordwm-analytics.env
 Restart=always
 RestartSec=3
 UMask=0077
 
-# Bind 80/443 without running as root.
-AmbientCapabilities=CAP_NET_BIND_SERVICE
-CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+# No privileged ports: the service only listens on loopback, cloudflared fronts it.
+CapabilityBoundingSet=
 NoNewPrivileges=true
 PrivateTmp=true
 PrivateDevices=true

@@ -73,20 +73,18 @@ sudo -u colordwm /usr/local/bin/colordwm-analytics -data=/var/lib/colordwm-analy
 
 ## HTTPS
 
-`sslip.io` resolves `bblab.lol` back to this server's IP, so Let's
-Encrypt can issue a real certificate without owning a domain. The binary handles
-the ACME challenge itself (port 80) and serves TLS on 443. Certificates are
-cached in `/var/lib/colordwm-analytics/certs`.
+TLS terminates at Cloudflare, not on this box. `cloudflared` runs as its own
+systemd service, the collector listens on `127.0.0.1:8080` only, and the tunnel's
+public hostname points at `http://localhost:8080`.
 
-If the IP ever changes, update `-domain` in the unit to match, or point a real
-domain at the box and set `ACME_DOMAIN` before running `deploy.sh`.
+Because the only thing that can reach the listener is a local process, the
+collector trusts `CF-Connecting-IP` for rate limiting (`-behind-cloudflare`). A
+remote client cannot spoof it: the port is not reachable from outside.
 
-Open ports `80` and `443` in the firewall:
+Ports 80 and 443 are not used and stay closed in the firewall.
 
-```sh
-sudo ufw allow 80/tcp
-sudo ufw allow 443/tcp
-```
+If you ever want to drop Cloudflare and serve directly, run with `-domain=...`
+and the binary goes back to issuing its own Let's Encrypt certificate on 80/443.
 
 ## Privacy note
 

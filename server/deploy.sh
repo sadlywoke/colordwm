@@ -2,8 +2,6 @@
 # Build and install the collector on Debian. Run from this directory.
 set -eu
 
-DOMAIN="${ACME_DOMAIN:-bblab.lol}"
-
 go build -trimpath -ldflags "-s -w" -o colordwm-analytics .
 
 sudo install -m 0755 colordwm-analytics /usr/local/bin/colordwm-analytics
@@ -16,7 +14,6 @@ if [ ! -f /etc/colordwm-analytics.env ]; then
   echo "generated stats token: $TOKEN"
 fi
 
-sudo sed -i "s|-domain=[^ ]*|-domain=${DOMAIN}|" /etc/systemd/system/colordwm-analytics.service
 sudo systemctl daemon-reload
 sudo systemctl enable --now colordwm-analytics
 sudo systemctl restart colordwm-analytics

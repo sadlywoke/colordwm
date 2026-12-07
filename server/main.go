@@ -509,7 +509,18 @@ func (s *server) invalidateReport() {
 // trusted when the service is explicitly deployed behind a proxy; otherwise any
 // client could pick a fresh fake IP per request and skate past the limiter.
 func (s *server) clientIP(r *http.Request) string {
-	if s.trustProxy {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+
+	// Headers are only trusted when the request arrives over loopback, i.e. from
+	// cloudflared or a local reverse proxy. A remote client can never reach this
+	// listener directly, so spoofing them is not possible.
+	if s.trustProxy && isLoopback(host) {
+		if ip := strings.TrimSpace(r.Header.Get("CF-Connecting-IP")); ip != "" {
+			return ip
+		}
 		if fwd := r.Header.Get("X-Forwarded-For"); fwd != "" {
 			if i := strings.IndexByte(fwd, ','); i > 0 {
 				return strings.TrimSpace(fwd[:i])
@@ -520,11 +531,15 @@ func (s *server) clientIP(r *http.Request) string {
 			return strings.TrimSpace(real)
 		}
 	}
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
-	}
 	return host
+}
+
+func isLoopback(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 func securityHeaders(next http.Handler) http.Handler {
@@ -540,10 +555,12 @@ func securityHeaders(next http.Handler) http.Handler {
 func main() {
 	var (
 		dataDir    = flag.String("data", "/var/lib/colordwm-analytics", "directory for events.jsonl and certs")
-		httpAddr   = flag.String("http", ":80", "plain HTTP listen address (ACME + redirect)")
-		httpsAddr  = flag.String("https", ":443", "TLS listen address")
+		listen     = flag.String("listen", "127.0.0.1:8080", "plain HTTP listen address (keep on loopback behind a tunnel)")
+		httpAddr   = flag.String("http", ":80", "ACME listen address, used only when -domain is set")
+		httpsAddr  = flag.String("https", ":443", "TLS listen address, used only when -domain is set")
 		domain     = flag.String("domain", os.Getenv("ACME_DOMAIN"), "public hostname; enables automatic HTTPS when set")
-		trustProxy = flag.Bool("trust-proxy", false, "trust X-Forwarded-For / X-Real-IP (only behind a reverse proxy)")
+		trustProxy = flag.Bool("trust-proxy", false, "trust CF-Connecting-IP / X-Forwarded-For from loopback")
+		behindCF   = flag.Bool("behind-cloudflare", false, "shorthand for -trust-proxy when cloudflared fronts the service")
 		maxBytes   = flag.Int64("max-bytes", defaultMaxBytes, "hard cap for events.jsonl, 0 disables")
 		reportTTL  = flag.Duration("report-ttl", defaultReportTTL, "how long a computed report is cached")
 		reportMode = flag.Bool("report", false, "print the report and exit")
@@ -570,7 +587,7 @@ func main() {
 		store:      st,
 		limiter:    newLimiter(ratePerMinute, rateBurst),
 		statsToken: statsToken,
-		trustProxy: *trustProxy,
+		trustProxy: *trustProxy || *behindCF,
 		reportTTL:  *reportTTL,
 	}
 
@@ -586,22 +603,32 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	if *domain == "" {
-		log.Printf("no -domain set: serving plain HTTP on %s", *httpAddr)
-		h := &http.Server{
-			Addr:              *httpAddr,
-			Handler:           handler,
-			ReadHeaderTimeout: 10 * time.Second,
-			ReadTimeout:       15 * time.Second,
-			WriteTimeout:      20 * time.Second,
-			IdleTimeout:       60 * time.Second,
-			MaxHeaderBytes:    16 << 10,
+	localSrv := newHTTPServer(*listen, handler)
+
+	var acmeSrv, tlsSrv *http.Server
+
+	go func() {
+		<-ctx.Done()
+		log.Print("shutting down")
+		shutdown(localSrv)
+		if acmeSrv != nil {
+			shutdown(acmeSrv)
 		}
-		go func() {
-			<-ctx.Done()
-			shutdown(h)
-		}()
-		log.Fatal(h.ListenAndServe())
+		if tlsSrv != nil {
+			shutdown(tlsSrv)
+		}
+	}()
+
+	go func() {
+		log.Printf("local HTTP on %s", *listen)
+		if err := localSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			log.Fatalf("local listener: %v", err)
+		}
+	}()
+
+	if *domain == "" {
+		<-ctx.Done()
+		return
 	}
 
 	mgr := &autocert.Manager{
@@ -610,25 +637,9 @@ func main() {
 		Cache:      autocert.DirCache(filepath.Join(*dataDir, "certs")),
 	}
 
-	acmeSrv := &http.Server{
-		Addr:              *httpAddr,
-		Handler:           mgr.HTTPHandler(nil),
-		ReadHeaderTimeout: 10 * time.Second,
-		ReadTimeout:       15 * time.Second,
-		WriteTimeout:      20 * time.Second,
-		IdleTimeout:       60 * time.Second,
-		MaxHeaderBytes:    16 << 10,
-	}
-	tlsSrv := &http.Server{
-		Addr:              *httpsAddr,
-		Handler:           handler,
-		TLSConfig:         mgr.TLSConfig(),
-		ReadHeaderTimeout: 10 * time.Second,
-		ReadTimeout:       15 * time.Second,
-		WriteTimeout:      20 * time.Second,
-		IdleTimeout:       60 * time.Second,
-		MaxHeaderBytes:    16 << 10,
-	}
+	acmeSrv = newHTTPServer(*httpAddr, mgr.HTTPHandler(nil))
+	tlsSrv = newHTTPServer(*httpsAddr, handler)
+	tlsSrv.TLSConfig = mgr.TLSConfig()
 
 	go func() {
 		log.Printf("ACME/redirect listener on %s for %s", *httpAddr, *domain)
@@ -637,16 +648,21 @@ func main() {
 		}
 	}()
 
-	go func() {
-		<-ctx.Done()
-		log.Print("shutting down")
-		shutdown(acmeSrv)
-		shutdown(tlsSrv)
-	}()
-
 	log.Printf("HTTPS listening on %s for %s", *httpsAddr, *domain)
 	if err := tlsSrv.ListenAndServeTLS("", ""); err != nil && err != http.ErrServerClosed {
 		log.Fatal(err)
+	}
+}
+
+func newHTTPServer(addr string, handler http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              addr,
+		Handler:           handler,
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      20 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    16 << 10,
 	}
 }
 
