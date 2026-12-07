@@ -8,6 +8,7 @@
 #include <sstream>
 #include <iostream>
 #include <iomanip>
+#include <cmath>
 #pragma comment (lib, "d3d11.lib")
 #pragma comment (lib, "d3dcompiler.lib")
 #pragma comment (lib, "dxgi.lib")
@@ -18,7 +19,7 @@
 #pragma intrinsic(_ReturnAddress)
 
 #define DITHER_GAMMA 2.2
-#define LUT_FOLDER "%SYSTEMROOT%\\Temp\\luts"
+#define LUT_FOLDER "%ProgramData%\\colordwm\\luts"
 
 #define RELEASE_IF_NOT_NULL(x) { if (x != NULL) { x->Release(); } }
 #define _STRINGIFY(x) #x
@@ -112,6 +113,123 @@ void log_to_file(const char* log_buf)
 	fseek(pFile, 0, SEEK_END);
 	fprintf(pFile, "%s\n", log_buf);
 	fclose(pFile);
+}
+
+// Diagnostics are opt-in: they only do anything when the marker file exists, so
+// a normal install never pays for them. Used to catch a compositor crash or to
+// pull the exact dwmcore image that is loaded (it can differ from the file on
+// disk after servicing).
+static bool MarkerFileExists(const char* path)
+{
+	DWORD attributes = GetFileAttributesA(path);
+	return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) == 0;
+}
+
+static void LogModuleForAddress(const char* label, void* address)
+{
+	char line[600];
+	HMODULE module = NULL;
+	if (address != NULL && GetModuleHandleExA(
+		GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+		(LPCSTR)address, &module) && module != NULL)
+	{
+		char modulePath[MAX_PATH] = {};
+		GetModuleFileNameA(module, modulePath, MAX_PATH);
+		sprintf_s(line, "%s %s+0x%llX", label, modulePath,
+			(unsigned long long)((unsigned char*)address - (unsigned char*)module));
+	}
+	else
+	{
+		sprintf_s(line, "%s 0x%llX", label, (unsigned long long)(UINT_PTR)address);
+	}
+	log_to_file(line);
+}
+
+static LONG WINAPI CrashLogFilter(EXCEPTION_POINTERS* exceptionInfo)
+{
+	if (!MarkerFileExists("C:\\DWMLOG\\crashlog.on") || exceptionInfo == NULL ||
+		exceptionInfo->ExceptionRecord == NULL || exceptionInfo->ContextRecord == NULL)
+	{
+		return EXCEPTION_CONTINUE_SEARCH;
+	}
+
+	EXCEPTION_RECORD* record = exceptionInfo->ExceptionRecord;
+	CONTEXT* context = exceptionInfo->ContextRecord;
+	char line[1024];
+
+	sprintf_s(line, "CRASH code=0x%08X rip=0x%llX", record->ExceptionCode,
+		(unsigned long long)(UINT_PTR)record->ExceptionAddress);
+	log_to_file(line);
+
+	if (record->NumberParameters >= 2)
+	{
+		sprintf_s(line, "CRASH access=%s address=0x%llX",
+			record->ExceptionInformation[0] == 0 ? "read" :
+			record->ExceptionInformation[0] == 1 ? "write" : "execute",
+			(unsigned long long)record->ExceptionInformation[1]);
+		log_to_file(line);
+	}
+
+	sprintf_s(line,
+		"CRASH rsp=0x%llX rbp=0x%llX rax=0x%llX rbx=0x%llX rcx=0x%llX rdx=0x%llX rsi=0x%llX rdi=0x%llX "
+		"r8=0x%llX r9=0x%llX r10=0x%llX r11=0x%llX r12=0x%llX r13=0x%llX r14=0x%llX r15=0x%llX",
+		(unsigned long long)context->Rsp, (unsigned long long)context->Rbp,
+		(unsigned long long)context->Rax, (unsigned long long)context->Rbx,
+		(unsigned long long)context->Rcx, (unsigned long long)context->Rdx,
+		(unsigned long long)context->Rsi, (unsigned long long)context->Rdi,
+		(unsigned long long)context->R8, (unsigned long long)context->R9,
+		(unsigned long long)context->R10, (unsigned long long)context->R11,
+		(unsigned long long)context->R12, (unsigned long long)context->R13,
+		(unsigned long long)context->R14, (unsigned long long)context->R15);
+	log_to_file(line);
+
+	LogModuleForAddress("CRASH at", record->ExceptionAddress);
+
+	UINT_PTR stackBase = (UINT_PTR)context->Rsp;
+	int logged = 0;
+	for (int offset = 0; offset < 0x800 && logged < 40; offset += 8)
+	{
+		unsigned long long value = 0;
+		__try
+		{
+			value = *(unsigned long long*)(stackBase + offset);
+		}
+		__except (EXCEPTION_EXECUTE_HANDLER)
+		{
+			break;
+		}
+
+		HMODULE module = NULL;
+		if (value < 0x10000) continue;
+		if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+			GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)(UINT_PTR)value, &module) || module == NULL)
+		{
+			continue;
+		}
+
+		char label[64];
+		sprintf_s(label, "CRASH stack[0x%X]", offset);
+		LogModuleForAddress(label, (void*)(UINT_PTR)value);
+		logged++;
+	}
+
+	return EXCEPTION_CONTINUE_SEARCH;
+}
+
+static void DumpModuleIfRequested(HMODULE module, const MODULEINFO* moduleInfo)
+{
+	if (!MarkerFileExists("C:\\DWMLOG\\dumpdwmcore.on")) return;
+
+	FILE* file = fopen("C:\\DWMLOG\\dwmcore.loaded.dll", "wb");
+	if (file == NULL) return;
+
+	size_t written = fwrite(module, 1, moduleInfo->SizeOfImage, file);
+	fclose(file);
+
+	char line[200];
+	sprintf_s(line, "Dumped loaded dwmcore: %llu bytes from 0x%llX",
+		(unsigned long long)written, (unsigned long long)(UINT_PTR)module);
+	log_to_file(line);
 }
 #endif
 
@@ -634,43 +752,110 @@ bool AddLUTs(char* folder)
 	return true;
 }
 
+// Contexts are short-lived on 25H2 (monitor layout changes, fullscreen
+// transitions, DWM recovery), and a pointer can be recycled for a different
+// context. Entries therefore carry a last-seen stamp and expire: a stale entry
+// must not keep returning "LUT active" for a context that no longer presents.
+struct LutTarget
+{
+	void* context;
+	ULONGLONG lastSeen;
+};
+
 int numLutTargets;
-void** lutTargets;
+LutTarget* lutTargets;
 
 
 
 static void* g_primaryHdrContext = NULL;
+static ULONGLONG g_primaryHdrLastSeen = 0;
+static std::mutex g_primaryHdrMutex;
+
+// The HDR context that owns the primary overlay can disappear when a monitor
+// layout changes. It is only used as an identity key (never dereferenced), but
+// a recycled address must not inherit the old context's fallback behaviour:
+// a context that stops presenting is dropped after five seconds.
+static void* GetPrimaryHdrContext()
+{
+	std::lock_guard<std::mutex> lock(g_primaryHdrMutex);
+	if (g_primaryHdrContext != NULL && GetTickCount64() - g_primaryHdrLastSeen > 5000)
+	{
+		g_primaryHdrContext = NULL;
+	}
+	return g_primaryHdrContext;
+}
+
+static void NoteHdrContext(void* context)
+{
+	std::lock_guard<std::mutex> lock(g_primaryHdrMutex);
+	if (g_primaryHdrContext == NULL || g_primaryHdrContext == context)
+	{
+		g_primaryHdrContext = context;
+		g_primaryHdrLastSeen = GetTickCount64();
+	}
+}
+
+static void ResetPrimaryHdrContext()
+{
+	std::lock_guard<std::mutex> lock(g_primaryHdrMutex);
+	g_primaryHdrContext = NULL;
+	g_primaryHdrLastSeen = 0;
+}
+
+static std::mutex g_lutTargetsMutex;
+
+static const ULONGLONG LUT_TARGET_TTL_MS = 5000;
 
 bool IsLUTActive(void* target)
 {
-	for (int i = 0; i < numLutTargets; i++)
+	std::lock_guard<std::mutex> lock(g_lutTargetsMutex);
+	ULONGLONG now = GetTickCount64();
+	for (int i = 0; i < numLutTargets;)
 	{
-		if (lutTargets[i] == target)
+		if (now - lutTargets[i].lastSeen > LUT_TARGET_TTL_MS)
 		{
+			lutTargets[i] = lutTargets[--numLutTargets];
+			continue;
+		}
+		if (lutTargets[i].context == target)
+		{
+			lutTargets[i].lastSeen = now;
 			return true;
 		}
+		i++;
 	}
 	return false;
 }
 
 void SetLUTActive(void* target)
 {
-	if (!IsLUTActive(target))
+	std::lock_guard<std::mutex> lock(g_lutTargetsMutex);
+	ULONGLONG now = GetTickCount64();
+	for (int i = 0; i < numLutTargets; i++)
 	{
-		// The old code called realloc() straight into the global: on failure the
-		// original block leaked and the next line wrote through NULL.
-		void** grown = (void**)realloc(lutTargets, (size_t)(numLutTargets + 1) * sizeof(void*));
-		if (grown == NULL) return;
-		lutTargets = grown;
-		lutTargets[numLutTargets++] = target;
+		if (lutTargets[i].context == target)
+		{
+			lutTargets[i].lastSeen = now;
+			return;
+		}
 	}
+
+	// The old code called realloc() straight into the global: on failure the
+	// original block leaked and the next line wrote through NULL.
+	LutTarget* grown = (LutTarget*)realloc(lutTargets, (size_t)(numLutTargets + 1) * sizeof(LutTarget));
+	if (grown == NULL) return;
+	lutTargets = grown;
+	lutTargets[numLutTargets].context = target;
+	lutTargets[numLutTargets].lastSeen = now;
+	numLutTargets++;
 }
 
 void UnsetLUTActive(void* target)
 {
+	std::lock_guard<std::mutex> lock(g_lutTargetsMutex);
 	for (int i = 0; i < numLutTargets; i++)
 	{
-		if (lutTargets[i] == target)
+		if (lutTargets[i].context == target)
 		{
 			lutTargets[i] = lutTargets[--numLutTargets];
 			if (numLutTargets == 0)
@@ -680,7 +865,7 @@ void UnsetLUTActive(void* target)
 			}
 			else
 			{
-				void** shrunk = (void**)realloc(lutTargets, (size_t)numLutTargets * sizeof(void*));
+				LutTarget* shrunk = (LutTarget*)realloc(lutTargets, (size_t)numLutTargets * sizeof(LutTarget));
 				if (shrunk != NULL) lutTargets = shrunk;
 			}
 			return;
@@ -688,20 +873,297 @@ void UnsetLUTActive(void* target)
 	}
 }
 
-lutData* GetLUTDataFromCOverlayContext(void* context, bool hdr, int* out_index)
+// ---------------------------------------------------------------------------
+// 25H2 device clip box
+//
+// The clip box (the monitor rectangle used to pick which LUT applies) sits in
+// the context's real object, but the offset moved between builds (26200,
+// 26100.9xxx and 26300 all differ) and older code simply hardcoded 0x4D0.
+// A wrong offset reads unrelated memory, which is how a multi-monitor setup
+// ends up applying the primary monitor's LUT everywhere.
+//
+// Instead of trusting a build-specific literal, find the rect whose width and
+// height match the swapchain that is about to be filtered. That check cannot
+// pass for a random field, and it re-runs if DWM's layout changes.
+// ---------------------------------------------------------------------------
+static int g_clipBoxOffset = 0x4D0;
+static int g_clipBoxKind = 0;   // 0 = int rect, 1 = float rect
+static int g_clipBoxBase = 0;   // 0 = *(void**)context, 1 = context
+static bool g_clipBoxVerified = false;
+static bool g_clipBoxLogged = false;
+static std::mutex g_clipBoxMutex;
+
+static void* ReadContextPointer(void* context)
 {
-	if (!context) return NULL;
-
-	
-	static void* last_context = NULL;
-	static lutData* last_lut = NULL;
-	static bool last_hdr = false;
-	static int last_index = -1;
-
-	if (context == last_context && last_lut != NULL && last_hdr == hdr)
+	__try
 	{
-		if (out_index) *out_index = last_index;
-		return last_lut;
+		return *(void**)context;
+	}
+	__except (EXCEPTION_EXECUTE_HANDLER)
+	{
+		return NULL;
+	}
+}
+
+static bool TryReadClipBoxInt(unsigned char* base, int offset, int width, int height, int* left, int* top)
+{
+	__try
+	{
+		int* rect = (int*)(base + offset);
+		int l = rect[0];
+		int t = rect[1];
+		int r = rect[2];
+		int b = rect[3];
+		if (r - l == width && b - t == height &&
+			l >= -32768 && l <= 32768 && t >= -32768 && t <= 32768)
+		{
+			*left = l;
+			*top = t;
+			return true;
+		}
+	}
+	__except (EXCEPTION_EXECUTE_HANDLER)
+	{
+	}
+	return false;
+}
+
+static bool TryReadClipBoxFloat(unsigned char* base, int offset, int width, int height, int* left, int* top)
+{
+	__try
+	{
+		float* rect = (float*)(base + offset);
+		float l = rect[0];
+		float t = rect[1];
+		float r = rect[2];
+		float b = rect[3];
+		if (fabs((double)(r - l) - (double)width) <= 1.0 &&
+			fabs((double)(b - t) - (double)height) <= 1.0 &&
+			l >= -32768.0f && l <= 32768.0f && t >= -32768.0f && t <= 32768.0f)
+		{
+			*left = (int)l;
+			*top = (int)t;
+			return true;
+		}
+	}
+	__except (EXCEPTION_EXECUTE_HANDLER)
+	{
+	}
+	return false;
+}
+
+static void LogClipBoxFound()
+{
+	if (g_clipBoxLogged) return;
+	char message[160];
+	sprintf_s(message, "25H2 clip box: base=%s offset=0x%X kind=%s",
+		g_clipBoxBase == 0 ? "realObj" : "context", g_clipBoxOffset,
+		g_clipBoxKind == 0 ? "int" : "float");
+	log_to_file(message);
+	g_clipBoxLogged = true;
+}
+
+static void LogClipBoxDiagnostics(void* realObject)
+{
+	if (!MarkerFileExists("C:\\DWMLOG\\clipbox.on")) return;
+	static bool logged = false;
+	if (logged) return;
+	logged = true;
+
+	void* vtable = NULL;
+	void* slot32 = NULL;
+	__try
+	{
+		vtable = *(void**)realObject;
+		slot32 = *(void**)((unsigned char*)vtable + 0x100);
+	}
+	__except (EXCEPTION_EXECUTE_HANDLER)
+	{
+	}
+
+	char line[400];
+	sprintf_s(line, "clipbox diag: obj=0x%llX vtable=0x%llX slot32=0x%llX",
+		(unsigned long long)(UINT_PTR)realObject, (unsigned long long)(UINT_PTR)vtable,
+		(unsigned long long)(UINT_PTR)slot32);
+	log_to_file(line);
+
+	static const int offsets[] = { 0x4D0, 0x7678, 0x7680, 0x7698 };
+	for (int i = 0; i < ARRAYSIZE(offsets); i++)
+	{
+		int asInt[4] = {};
+		float asFloat[4] = {};
+		__try
+		{
+			int* intRect = (int*)((unsigned char*)realObject + offsets[i]);
+			float* floatRect = (float*)((unsigned char*)realObject + offsets[i]);
+			for (int j = 0; j < 4; j++)
+			{
+				asInt[j] = intRect[j];
+				asFloat[j] = floatRect[j];
+			}
+		}
+		__except (EXCEPTION_EXECUTE_HANDLER)
+		{
+		}
+		sprintf_s(line, "clipbox diag: +0x%X int=(%d,%d,%d,%d) float=(%.1f,%.1f,%.1f,%.1f)",
+			offsets[i], asInt[0], asInt[1], asInt[2], asInt[3],
+			asFloat[0], asFloat[1], asFloat[2], asFloat[3]);
+		log_to_file(line);
+	}
+}
+
+static bool ResolveClipBox25h2(void* context, int width, int height, int* left, int* top)
+{
+	if (context == NULL || width <= 0 || height <= 0) return false;
+
+	// The clip box lives in the context's real object. When DWM is tearing a
+	// context down that pointer is already NULL; guessing at offsets past a
+	// NULL base is how the compositor used to die in GetDeviceClipBox.
+	void* realObject = ReadContextPointer(context);
+	if (realObject == NULL)
+	{
+		LOG_ONLY_ONCE("25H2 clip box: context has no real object, skipping")
+		return false;
+	}
+
+	LogClipBoxDiagnostics(realObject);
+
+	std::lock_guard<std::mutex> lock(g_clipBoxMutex);
+
+	void* bases[2] = { realObject, context };
+
+	if (g_clipBoxVerified)
+	{
+		unsigned char* base = (unsigned char*)bases[g_clipBoxBase];
+		if (base != NULL)
+		{
+			bool ok = g_clipBoxKind == 0
+				? TryReadClipBoxInt(base, g_clipBoxOffset, width, height, left, top)
+				: TryReadClipBoxFloat(base, g_clipBoxOffset, width, height, left, top);
+			if (ok) return true;
+		}
+		g_clipBoxVerified = false;
+	}
+
+	// Candidate layouts, verified against the swapchain that is about to be
+	// filtered: a wrong offset does not produce a RECT whose size matches the
+	// back buffer. No blind scan: reading every 4 bytes of an unknown object
+	// was what produced the false 0x7698 hit and crashed DWM later.
+	static const int intOffsets[] = { 0x4D0 };
+	// GetDeviceClipBox returns a clip-box object; the rect inside it starts at
+	// +8 or +0x18 depending on the context flags, which yields these offsets.
+	static const int floatOffsets[] = { 0x7698, 0x7688, 0x7690, 0x7680 };
+
+	for (int b = 0; b < 2; b++)
+	{
+		unsigned char* base = (unsigned char*)bases[b];
+		if (base == NULL) continue;
+
+		for (int i = 0; i < ARRAYSIZE(floatOffsets); i++)
+		{
+			if (TryReadClipBoxFloat(base, floatOffsets[i], width, height, left, top))
+			{
+				g_clipBoxBase = b;
+				g_clipBoxOffset = floatOffsets[i];
+				g_clipBoxKind = 1;
+				g_clipBoxVerified = true;
+				LogClipBoxFound();
+				return true;
+			}
+		}
+		for (int i = 0; i < ARRAYSIZE(intOffsets); i++)
+		{
+			if (TryReadClipBoxInt(base, intOffsets[i], width, height, left, top))
+			{
+				g_clipBoxBase = b;
+				g_clipBoxOffset = intOffsets[i];
+				g_clipBoxKind = 0;
+				g_clipBoxVerified = true;
+				LogClipBoxFound();
+				return true;
+			}
+		}
+	}
+
+	return false;
+}
+
+static bool ReadLegacyCoords(void* context, int* left, int* top)
+{
+	__try
+	{
+		void* basePtr = context != NULL ? *(void**)context : NULL;
+		if (basePtr == NULL) return false;
+
+		if (isWindows11_24h2)
+		{
+			float* rect = (float*)((unsigned char*)basePtr + COverlayContext_DeviceClipBox_offset_w11_24h2);
+			*left = (int)rect[0];
+			*top = (int)rect[1];
+
+			if (*left == 0 && *top == 0 && (rect[2] != 0 || rect[3] != 0))
+			{
+				*left = (int)rect[2];
+				*top = (int)rect[3];
+			}
+			return true;
+		}
+
+		if (isWindows11_23h2 || isWindows11)
+		{
+			float* rect = (float*)((unsigned char*)basePtr + COverlayContext_DeviceClipBox_offset_w11);
+			*left = (int)rect[0];
+			*top = (int)rect[1];
+
+			if (*left == 0 && *top == 0 && (rect[2] != 0 || rect[3] != 0))
+			{
+				*left = (int)rect[2];
+				*top = (int)rect[3];
+			}
+			return true;
+		}
+
+		float* rect = (float*)((unsigned char*)basePtr + COverlayContext_DeviceClipBox_offset);
+		*left = (int)rect[0];
+		*top = (int)rect[1];
+		return true;
+	}
+	__except (EXCEPTION_EXECUTE_HANDLER)
+	{
+		return false;
+	}
+}
+
+struct LutLookupCache
+{
+	void* context;
+	lutData* lut;
+	bool hdr;
+	int index;
+	int width;
+	int height;
+};
+
+static LutLookupCache g_lutLookupCache = {};
+static std::mutex g_lutLookupMutex;
+
+static volatile LONG g_shuttingDown = 0;
+static volatile LONG g_initialized = 0;
+static volatile LONG g_shutdownDone = 0;
+
+lutData* GetLUTDataFromCOverlayContext(void* context, bool hdr, int* out_index, int width, int height)
+{
+	if (context == NULL || g_shuttingDown) return NULL;
+
+	{
+		std::lock_guard<std::mutex> lock(g_lutLookupMutex);
+		if (g_lutLookupCache.context == context && g_lutLookupCache.lut != NULL &&
+			g_lutLookupCache.hdr == hdr && g_lutLookupCache.width == width &&
+			g_lutLookupCache.height == height)
+		{
+			if (out_index) *out_index = g_lutLookupCache.index;
+			return g_lutLookupCache.lut;
+		}
 	}
 
 	
@@ -713,123 +1175,67 @@ lutData* GetLUTDataFromCOverlayContext(void* context, bool hdr, int* out_index)
 	
 	int left = 0, top = 0;
 	bool gotCoords = false;
-
-	__try
+	if (isWindows11_25h2)
 	{
-		if (isWindows11_25h2)
-		{
-			void* realObj = *(void**)context;
-			if (realObj)
-			{
-				int* rect = (int*)((unsigned char*)realObj + 0x4D0);
-				left = rect[0];
-				top = rect[1];
-				gotCoords = true;
-			}
-		}
-		else if (isWindows11_24h2)
-		{
-			unsigned char* base = (unsigned char*)*(void**)context;
-			if (base)
-			{
-				float* rect = (float*)(base + COverlayContext_DeviceClipBox_offset_w11_24h2);
-				left = (int)rect[0];
-				top = (int)rect[1];
-
-				if (left == 0 && top == 0 && (rect[2] != 0 || rect[3] != 0))
-				{
-					left = (int)rect[2];
-					top = (int)rect[3];
-				}
-				gotCoords = true;
-			}
-		}
-		else if (isWindows11_23h2 || isWindows11)
-		{
-			unsigned char* base = (unsigned char*)*(void**)context;
-			if (base)
-			{
-				float* rect = (float*)(base + COverlayContext_DeviceClipBox_offset_w11);
-				left = (int)rect[0];
-				top = (int)rect[1];
-
-				if (left == 0 && top == 0 && (rect[2] != 0 || rect[3] != 0))
-				{
-					left = (int)rect[2];
-					top = (int)rect[3];
-				}
-				gotCoords = true;
-			}
-		}
-		else
-		{
-			unsigned char* base = (unsigned char*)*(void**)context;
-			if (base)
-			{
-				float* rect = (float*)(base + COverlayContext_DeviceClipBox_offset);
-				left = (int)rect[0];
-				top = (int)rect[1];
-				gotCoords = true;
-			}
-		}
+		gotCoords = ResolveClipBox25h2(context, width, height, &left, &top);
 	}
-	__except (EXCEPTION_EXECUTE_HANDLER)
+	else
 	{
-		gotCoords = false;
+		gotCoords = ReadLegacyCoords(context, &left, &top);
 	}
 
 	char message_buf[128];
 	sprintf(message_buf, "GetLUT: left=%d, top=%d, hdr=%d, gotCoords=%d", left, top, (int)hdr, (int)gotCoords);
 	LOG_ONLY_ONCE(message_buf)
 
-	
+	auto remember = [&](lutData* lut, int index) -> lutData*
+	{
+		{
+			std::lock_guard<std::mutex> lock(g_lutLookupMutex);
+			g_lutLookupCache.context = context;
+			g_lutLookupCache.lut = lut;
+			g_lutLookupCache.hdr = hdr;
+			g_lutLookupCache.index = index;
+			g_lutLookupCache.width = width;
+			g_lutLookupCache.height = height;
+		}
+		if (out_index) *out_index = index;
+		return lut;
+	};
+
+	// On 25H2 a context that cannot be resolved is not "the only monitor"; it
+	// is a context DWM is already tearing down. Falling through to the
+	// single-LUT path there applies a LUT to a dying swapchain.
+	if (isWindows11_25h2 && !gotCoords)
+	{
+		return remember(NULL, -1);
+	}
+
 	for (int i = 0; i < numLuts; i++)
 	{
 		if (luts[i].left == left && luts[i].top == top && luts[i].isHdr == hdr)
 		{
-			last_context = context;
-			last_lut = &luts[i];
-			last_hdr = hdr;
-			last_index = i;
-			if (out_index) *out_index = i;
-			return &luts[i];
+			return remember(&luts[i], i);
 		}
 	}
 
-	
-	if ((isWindows11_25h2 || isWindows11_24h2 || isWindows11) && g_primaryHdrContext == context)
+	if ((isWindows11_25h2 || isWindows11_24h2 || isWindows11) && GetPrimaryHdrContext() == context)
 	{
 		for (int i = 0; i < numLuts; i++)
 		{
 			if (luts[i].left == left && luts[i].top == top && luts[i].isHdr != hdr)
 			{
-				last_context = context;
-				last_lut = &luts[i];
-				last_hdr = hdr;
-				last_index = i;
-				if (out_index) *out_index = i;
-				return &luts[i];
+				return remember(&luts[i], i);
 			}
 		}
 	}
 
-	
 	if (numLuts == 1 && luts[0].isHdr == hdr)
 	{
-		last_context = context;
-		last_lut = &luts[0];
-		last_hdr = hdr;
-		last_index = 0;
-		if (out_index) *out_index = 0;
-		return &luts[0];
+		return remember(&luts[0], 0);
 	}
 
-	
-	last_context = context;
-	last_lut = NULL;
-	last_hdr = hdr;
-	last_index = -1;
-	return NULL;
+	return remember(NULL, -1);
 }
 
 void InitializeDeviceContext(ID3D11Device* inputDevice, DeviceContext* ctx)
@@ -1043,6 +1449,17 @@ void UninitializeStuff()
 	}
 	g_deviceContexts.clear();
 
+	{
+		std::lock_guard<std::mutex> lookupLock(g_lutLookupMutex);
+		g_lutLookupCache = {};
+	}
+	{
+		std::lock_guard<std::mutex> clipLock(g_clipBoxMutex);
+		g_clipBoxVerified = false;
+		g_clipBoxLogged = false;
+	}
+	ResetPrimaryHdrContext();
+
 	for (int i = 0; i < numLuts; i++)
 	{
 		if (luts[i].rawLut) {
@@ -1052,12 +1469,15 @@ void UninitializeStuff()
 	}
 	free(luts);
 	luts = NULL;
-	free(lutTargets);
-	lutTargets = NULL;
+	{
+		std::lock_guard<std::mutex> targetLock(g_lutTargetsMutex);
+		free(lutTargets);
+		lutTargets = NULL;
+		numLutTargets = 0;
+	}
 	// Counters must be cleared too, otherwise a second UninitializeStuff (or a
 	// stale render callback) walks freed memory.
 	numLuts = 0;
-	numLutTargets = 0;
 }
 
 
@@ -1081,15 +1501,16 @@ bool RenderLUT(void* cOverlayContext, ID3D11Texture2D* backBuffer, struct tagREC
 	{
 		index = 1;
 
-		if (isWindows11_25h2 && g_primaryHdrContext == NULL)
+		if (isWindows11_25h2)
 		{
-			g_primaryHdrContext = cOverlayContext;
+			NoteHdrContext(cOverlayContext);
 		}
 	}
 
 	int lut_index = 0;
 	lutData* lut;
-	if (index == -1 || !(lut = GetLUTDataFromCOverlayContext(cOverlayContext, index == 1, &lut_index)))
+	if (index == -1 || !(lut = GetLUTDataFromCOverlayContext(cOverlayContext, index == 1, &lut_index,
+		(int)newBackBufferDesc.Width, (int)newBackBufferDesc.Height)))
 	{
 		char message[256];
 		sprintf(message, "LUT not found for index %d", index);
@@ -1363,6 +1784,12 @@ static void ApplyLUTInPresent_24h2(void* self, void* overlaySwapChain, rectVec* 
 		return;
 	}
 
+	if (ReadContextPointer(self) == NULL)
+	{
+		LOG_ONLY_ONCE("Present hook: context has no real object, skipping")
+		return;
+	}
+
 	LOG_ONLY_ONCE("I am inside COverlayContext::Present hook inside the main if condition")
 	std::stringstream overlay_swapchain_message;
 	overlay_swapchain_message << "OverlaySwapChain address: 0x" << std::hex << overlaySwapChain
@@ -1489,6 +1916,11 @@ static void ApplyLUTInPresent_24h2(void* self, void* overlaySwapChain, rectVec* 
 long long COverlayContext_Present_hook_24h2(void* self, void* overlaySwapChain, unsigned int a3, rectVec* rectVec,
 	int a5, void* a6, bool a7)
 {
+	if (g_shuttingDown)
+	{
+		return COverlayContext_Present_orig_24h2(self, overlaySwapChain, a3, rectVec, a5, a6, a7);
+	}
+
 	if (_ReturnAddress() < (void*)COverlayContext_Present_real_orig_24h2 || isWindows11_24h2 || isWindows11_25h2)
 	{
 		__try
@@ -1508,6 +1940,17 @@ long long COverlayContext_Present_hook_24h2(void* self, void* overlaySwapChain, 
 long COverlayContext_Present_hook(void* self, void* overlaySwapChain, unsigned int a3, rectVec* rectVec,
                                   unsigned int a5, bool a6)
 {
+	if (g_shuttingDown)
+	{
+		return COverlayContext_Present_orig(self, overlaySwapChain, a3, rectVec, a5, a6);
+	}
+
+	if (ReadContextPointer(self) == NULL)
+	{
+		LOG_ONLY_ONCE("Present hook: context has no real object, skipping")
+		return COverlayContext_Present_orig(self, overlaySwapChain, a3, rectVec, a5, a6);
+	}
+
 	if (_ReturnAddress() < (void*)COverlayContext_Present_real_orig)
 	{
 		LOG_ONLY_ONCE("I am inside COverlayContext::Present hook inside the main if condition")
@@ -1563,6 +2006,10 @@ CWindowContext_IsCandidateDirectFlipCompatible_t* CWindowContext_IsCandidateDire
 
 bool CWindowContext_IsCandidateDirectFlipCompatible_hook(void* self, void* a2, bool a3)
 {
+	if (g_shuttingDown)
+	{
+		return CWindowContext_IsCandidateDirectFlipCompatible_orig(self, a2, a3);
+	}
 	if (numLuts > 0)
 	{
 		return false;
@@ -1575,6 +2022,10 @@ CCompSwapChain_IsCandidateDirectFlipCompatible_t* CCompSwapChain_IsCandidateDire
 
 bool CCompSwapChain_IsCandidateDirectFlipCompatible_hook(void* self, void* a2, bool a3)
 {
+	if (g_shuttingDown)
+	{
+		return CCompSwapChain_IsCandidateDirectFlipCompatible_orig(self, a2, a3);
+	}
 	if (numLuts > 0)
 	{
 		return false;
@@ -1587,6 +2038,10 @@ CCompVisual_IsCandidateForPromotion_t* CCompVisual_IsCandidateForPromotion_orig 
 
 bool CCompVisual_IsCandidateForPromotion_hook(void* self, void* a2, void* a3)
 {
+	if (g_shuttingDown)
+	{
+		return CCompVisual_IsCandidateForPromotion_orig(self, a2, a3);
+	}
 	if (numLuts > 0)
 	{
 		return false;
@@ -1599,6 +2054,10 @@ CCompSwapChain_IsCandidateIndependentFlipCompatible_t* CCompSwapChain_IsCandidat
 
 bool CCompSwapChain_IsCandidateIndependentFlipCompatible_hook(void* self)
 {
+	if (g_shuttingDown)
+	{
+		return CCompSwapChain_IsCandidateIndependentFlipCompatible_orig(self);
+	}
 	if (numLuts > 0)
 	{
 		return false;
@@ -1616,6 +2075,10 @@ COverlayContext_IsCandidateDirectFlipCompatible_24h2_t* COverlayContext_IsCandid
 bool COverlayContext_IsCandidateDirectFlipCompatible_hook_24h2(void* self, void* a2, void* a3, void* a4, unsigned int a5,
 	bool a6)
 {
+	if (g_shuttingDown)
+	{
+		return COverlayContext_IsCandidateDirectFlipCompatible_orig_24h2(self, a2, a3, a4, a5, a6);
+	}
 	if (IsLUTActive(self))
 	{
 		return false;
@@ -1626,6 +2089,10 @@ bool COverlayContext_IsCandidateDirectFlipCompatible_hook_24h2(void* self, void*
 bool COverlayContext_IsCandidateDirectFlipCompatible_hook(void* self, void* a2, void* a3, void* a4, int a5,
                                                           unsigned int a6, bool a7, bool a8)
 {
+	if (g_shuttingDown)
+	{
+		return COverlayContext_IsCandidateDirectFlipCompatible_orig(self, a2, a3, a4, a5, a6, a7, a8);
+	}
 	if (IsLUTActive(self))
 	{
 		return false;
@@ -1639,6 +2106,10 @@ COverlayContext_OverlaysEnabled_t* COverlayContext_OverlaysEnabled_orig  = NULL;
 
 bool COverlayContext_OverlaysEnabled_hook(void* self)
 {
+	if (g_shuttingDown)
+	{
+		return COverlayContext_OverlaysEnabled_orig(self);
+	}
 	if (IsLUTActive(self))
 	{
 		return false;
@@ -1646,15 +2117,43 @@ bool COverlayContext_OverlaysEnabled_hook(void* self)
 	return COverlayContext_OverlaysEnabled_orig(self);
 }
 
-BOOL APIENTRY DllMain(HMODULE hModule, DWORD fdwReason, LPVOID lpReserved)
+static DWORD RunDwmInit()
 {
-	switch (fdwReason)
+	if (g_initialized)
 	{
-	case DLL_PROCESS_ATTACH:
-		{
+		return 0;
+	}
+	InterlockedExchange(&g_shuttingDown, 0);
+	InterlockedExchange(&g_shutdownDone, 0);
+	{
 			HMODULE dwmcore = GetModuleHandle(L"dwmcore.dll");
-			MODULEINFO moduleInfo;
-			GetModuleInformation(GetCurrentProcess(), dwmcore, &moduleInfo, sizeof moduleInfo);
+			if (dwmcore == NULL)
+			{
+				LOG_ONLY_ONCE("DwmLutInitialize: dwmcore.dll not loaded")
+				return 1;
+			}
+			MODULEINFO moduleInfo = {};
+			if (!GetModuleInformation(GetCurrentProcess(), dwmcore, &moduleInfo, sizeof moduleInfo))
+			{
+				LOG_ONLY_ONCE("DwmLutInitialize: GetModuleInformation failed")
+				return 1;
+			}
+
+			{
+				char modulePath[MAX_PATH] = {};
+				GetModuleFileNameA(dwmcore, modulePath, MAX_PATH);
+				char moduleLine[512];
+				sprintf_s(moduleLine, "dwmcore: %s base=0x%llX size=0x%X", modulePath,
+					(unsigned long long)(UINT_PTR)dwmcore, moduleInfo.SizeOfImage);
+				log_to_file(moduleLine);
+
+				DumpModuleIfRequested(dwmcore, &moduleInfo);
+				if (MarkerFileExists("C:\\DWMLOG\\crashlog.on"))
+				{
+					SetUnhandledExceptionFilter(CrashLogFilter);
+					log_to_file("Crash logger armed");
+				}
+			}
 
 			OSVERSIONINFOEX versionInfo;
 			ZeroMemory(&versionInfo, sizeof OSVERSIONINFOEX);
@@ -1895,14 +2394,19 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD fdwReason, LPVOID lpReserved)
 			ExpandEnvironmentStringsA(LUT_FOLDER, lutFolderPath, sizeof(lutFolderPath));
 			if (!AddLUTs(lutFolderPath))
 			{
-				return FALSE;
+				LOG_ONLY_ONCE("AddLUTs failed: no valid LUT in the staging folder")
+				return 1;
 			}
 			if ((COverlayContext_Present_orig && COverlayContext_IsCandidateDirectFlipCompatible_orig &&
 				COverlayContext_OverlaysEnabled_orig) ||
 				(COverlayContext_Present_orig_24h2 && COverlayContext_IsCandidateDirectFlipCompatible_orig_24h2 && COverlayContext_OverlaysEnabled_orig) && numLuts != 0)
 
 			{
-				MH_Initialize();
+				if (MH_Initialize() != MH_OK)
+				{
+					LOG_ONLY_ONCE("MH_Initialize failed")
+					return 1;
+				}
 				if (!isWindows11_24h2 && !isWindows11_25h2)
 					MH_CreateHook((PVOID)COverlayContext_Present_orig, (PVOID)COverlayContext_Present_hook,
 								  (PVOID*)&COverlayContext_Present_orig);
@@ -1972,9 +2476,29 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD fdwReason, LPVOID lpReserved)
 					LOG_ONLY_ONCE("FAILED to find g_pOverlayTestMode")
 				}
 
-				MH_CreateHook((PVOID)COverlayContext_OverlaysEnabled_orig, (PVOID)COverlayContext_OverlaysEnabled_hook,
-				              (PVOID*)&COverlayContext_OverlaysEnabled_orig);
-				MH_EnableHook(MH_ALL_HOOKS);
+				if (isWindows11_25h2)
+				{
+					// On 25H2 OverlaysEnabled is a tiny leaf:
+					//   cmp [OverlayTestMode], 5 / je ret0
+					//   cmp [rcx+0x28], 1 / seta al / ret
+					// DWM's caller keeps the context in rcx across that call,
+					// and the original never touches rcx. A C hook clobbers
+					// it, and DWM then calls GetDeviceClipBox with NULL and
+					// dies at dwmcore+0x93F8E. OverlayTestMode=5 already makes
+					// the original return false, so leave it unhooked.
+					LOG_ONLY_ONCE("25H2: OverlaysEnabled not hooked (OverlayTestMode=5 covers it)")
+				}
+				else
+				{
+					MH_CreateHook((PVOID)COverlayContext_OverlaysEnabled_orig, (PVOID)COverlayContext_OverlaysEnabled_hook,
+					              (PVOID*)&COverlayContext_OverlaysEnabled_orig);
+				}
+				if (MH_EnableHook(MH_ALL_HOOKS) != MH_OK)
+				{
+					LOG_ONLY_ONCE("MH_EnableHook failed")
+					MH_Uninitialize();
+					return 1;
+				}
 				LOG_ONLY_ONCE("DWM HOOK DLL INITIALIZATION. START LOGGING")
 
 
@@ -1984,19 +2508,71 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD fdwReason, LPVOID lpReserved)
 					LOG_ONLY_ONCE("Set OverlayTestMode global to 5 in DWM memory")
 				}
 
-				break;
+				g_initialized = 1;
+				return 0;
 			}
-			return FALSE;
-		}
-	case DLL_PROCESS_DETACH:
+			return 1;
+	}
+}
 
-		if (g_pOverlayTestMode != NULL)
+static void ShutdownHooks()
+{
+	// Explicit uninject calls this before FreeLibrary, so cleanup happens
+	// outside the loader lock. DllMain only reaches it as a fallback.
+	if (InterlockedCompareExchange(&g_shutdownDone, 1, 0) != 0)
+	{
+		return;
+	}
+
+	InterlockedExchange(&g_shuttingDown, 1);
+	InterlockedExchange(&g_initialized, 0);
+
+	if (g_pOverlayTestMode != NULL)
+	{
+		*g_pOverlayTestMode = 0;
+	}
+	MH_Uninitialize();
+	Sleep(100);
+	UninitializeStuff();
+}
+
+extern "C" __declspec(dllexport) DWORD WINAPI DwmLutInitialize(LPVOID)
+{
+	DWORD result = RunDwmInit();
+	if (result == 0)
+	{
+		LOG_ONLY_ONCE("DwmLutInitialize: ready")
+	}
+	else
+	{
+		LOG_ONLY_ONCE("DwmLutInitialize: failed")
+	}
+	return result;
+}
+
+extern "C" __declspec(dllexport) DWORD WINAPI DwmLutShutdown(LPVOID)
+{
+	ShutdownHooks();
+	return 0;
+}
+
+BOOL APIENTRY DllMain(HMODULE hModule, DWORD fdwReason, LPVOID lpReserved)
+{
+	switch (fdwReason)
+	{
+	case DLL_PROCESS_ATTACH:
+		// Loader lock: no file I/O, allocations or MinHook here. The injector
+		// calls DwmLutInitialize on a separate thread after LoadLibrary returns.
+		DisableThreadLibraryCalls(hModule);
+		break;
+	case DLL_PROCESS_DETACH:
+		// Process exit: the OS reclaims everything; touching D3D or MinHook
+		// from under loader lock is what used to make DWM hang on logoff.
+		// Explicit uninject already ran DwmLutShutdown before FreeLibrary.
+		if (lpReserved == NULL)
 		{
-			*g_pOverlayTestMode = 0;
+			ShutdownHooks();
 		}
-		MH_Uninitialize();
-		Sleep(100);
-		UninitializeStuff();
 		break;
 	default:
 		break;
