@@ -9,6 +9,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/subtle"
 	"encoding/json"
@@ -236,6 +237,7 @@ type DayCount struct {
 
 type Report struct {
 	TotalInstalls int            `json:"total_installs"`
+	NewInstalls24h int           `json:"new_installs_24h"`
 	Active24h     int            `json:"active_24h"`
 	Active7d      int            `json:"active_7d"`
 	Active30d     int            `json:"active_30d"`
@@ -300,6 +302,9 @@ func buildReport(events []StoredEvent) Report {
 	r.Launches24h = len(launch24)
 	for id, t := range lastSeen {
 		age := now.Sub(t)
+		if f := firstSeen[id]; now.Sub(f) <= 24*time.Hour {
+			r.NewInstalls24h++
+		}
 		switch {
 		case age <= 24*time.Hour:
 			r.Active24h++
@@ -505,6 +510,86 @@ func (s *server) invalidateReport() {
 	s.cacheMu.Unlock()
 }
 
+// ---- daily digest ----
+
+func (s *server) digestText() string {
+	r := s.report()
+	var b strings.Builder
+	b.WriteString("colordwm - " + time.Now().Format("2006-01-02") + "\n")
+	fmt.Fprintf(&b, "new installs 24h: %d\n", r.NewInstalls24h)
+	fmt.Fprintf(&b, "total installs: %d\n", r.TotalInstalls)
+	fmt.Fprintf(&b, "active 24h: %d\n", r.Active24h)
+	fmt.Fprintf(&b, "active 7d: %d\n", r.Active7d)
+	fmt.Fprintf(&b, "active 30d: %d\n", r.Active30d)
+	return b.String()
+}
+
+func (s *server) runDigest(webhook, at string) {
+	for {
+		next, err := nextDigest(time.Now(), at)
+		if err != nil {
+			log.Printf("digest schedule: %v", err)
+			return
+		}
+		log.Printf("next digest at %s", next.Format("2006-01-02 15:04"))
+		time.Sleep(time.Until(next))
+
+		if err := postWebhook(webhook, s.digestText()); err != nil {
+			log.Printf("digest failed: %v", err)
+		} else {
+			log.Print("digest sent")
+		}
+	}
+}
+
+func nextDigest(now time.Time, at string) (time.Time, error) {
+	parts := strings.SplitN(at, ":", 2)
+	if len(parts) != 2 {
+		return time.Time{}, fmt.Errorf("expected HH:MM, got %q", at)
+	}
+	var hh, mm int
+	if _, err := fmt.Sscanf(parts[0], "%d", &hh); err != nil {
+		return time.Time{}, err
+	}
+	if _, err := fmt.Sscanf(parts[1], "%d", &mm); err != nil {
+		return time.Time{}, err
+	}
+	if hh < 0 || hh > 23 || mm < 0 || mm > 59 {
+		return time.Time{}, fmt.Errorf("time out of range: %q", at)
+	}
+
+	next := time.Date(now.Year(), now.Month(), now.Day(), hh, mm, 0, 0, now.Location())
+	if !next.After(now) {
+		next = next.Add(24 * time.Hour)
+	}
+	return next, nil
+}
+
+func postWebhook(url, content string) error {
+	body, err := json.Marshal(map[string]string{"content": content})
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("User-Agent", "colordwm-analytics")
+
+	client := &http.Client{Timeout: 10 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	io.Copy(io.Discard, resp.Body)
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		return fmt.Errorf("webhook answered %d", resp.StatusCode)
+	}
+	return nil
+}
+
 // clientIP returns the address used for rate limiting. X-Forwarded-For is only
 // trusted when the service is explicitly deployed behind a proxy; otherwise any
 // client could pick a fresh fake IP per request and skate past the limiter.
@@ -564,6 +649,9 @@ func main() {
 		maxBytes   = flag.Int64("max-bytes", defaultMaxBytes, "hard cap for events.jsonl, 0 disables")
 		reportTTL  = flag.Duration("report-ttl", defaultReportTTL, "how long a computed report is cached")
 		reportMode = flag.Bool("report", false, "print the report and exit")
+		digestAt   = flag.String("digest-at", "09:00", "local time (HH:MM) for the daily webhook digest")
+		digestTest = flag.Bool("digest-test", false, "print the digest message and exit, without sending")
+		digestNow  = flag.Bool("digest-now", false, "send the digest right now and exit")
 	)
 	flag.Parse()
 
@@ -599,6 +687,30 @@ func main() {
 		http.NotFound(w, r)
 	})
 	handler := securityHeaders(mux)
+
+	if *digestTest {
+		fmt.Print(srv.digestText())
+		return
+	}
+
+	webhook := os.Getenv("DISCORD_WEBHOOK_URL")
+
+	if *digestNow {
+		if webhook == "" {
+			log.Fatal("DISCORD_WEBHOOK_URL is empty")
+		}
+		if err := postWebhook(webhook, srv.digestText()); err != nil {
+			log.Fatalf("digest: %v", err)
+		}
+		fmt.Println("digest sent")
+		return
+	}
+
+	if webhook != "" {
+		go srv.runDigest(webhook, *digestAt)
+	} else {
+		log.Print("DISCORD_WEBHOOK_URL is empty, daily digest disabled")
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

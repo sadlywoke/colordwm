@@ -22,7 +22,7 @@ namespace DwmLutGUI
     /// </summary>
     internal static class Analytics
     {
-        private const string Endpoint = "https://bblab.lol/v1/ping";
+        private const string Endpoint = "https://analytics.bblab.lol/v1/ping";
         private const string ConsentFileName = "analytics.cfg";
         private const string IdFileName = "install.id";
 

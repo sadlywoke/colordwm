@@ -86,6 +86,33 @@ Ports 80 and 443 are not used and stay closed in the firewall.
 If you ever want to drop Cloudflare and serve directly, run with `-domain=...`
 and the binary goes back to issuing its own Let's Encrypt certificate on 80/443.
 
+## Daily digest
+
+Set the webhook once and the server posts a plain daily summary at 09:00 local
+time (`-digest-at HH:MM` changes it):
+
+```sh
+echo 'DISCORD_WEBHOOK_URL=https://discord.com/api/webhooks/...' | sudo tee -a /etc/colordwm-analytics.env
+sudo systemctl restart colordwm-analytics
+```
+
+The message is six lines, no emoji, no commentary:
+
+```
+colordwm - 2026-12-07
+new installs 24h: 2
+total installs: 12
+active 24h: 3
+active 7d: 7
+active 30d: 9
+```
+
+Preview it without sending:
+
+```sh
+sudo -u colordwm /usr/local/bin/colordwm-analytics -data=/var/lib/colordwm-analytics -digest-test
+```
+
 ## Privacy note
 
 The client sends a random installation id, the app version and the Windows build
