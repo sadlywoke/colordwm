@@ -31,6 +31,7 @@ namespace DwmLutGUI
         private readonly MenuItem _applyItem;
         private readonly MenuItem _disableItem;
         private readonly MenuItem _disableAndExitItem;
+        private readonly MenuItem _analyticsItem;
 
         [DllImport("dwmapi.dll")]
         private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
@@ -50,7 +51,6 @@ namespace DwmLutGUI
 
                 InitializeComponent();
                 ApplyDarkMode();
-                Analytics.Start();
                 _viewModel = (MainViewModel)DataContext;
                 _applyOnCooldown = false;
 
@@ -76,6 +76,14 @@ namespace DwmLutGUI
                     Close();
                     return;
                 }
+
+                // First run asks whether the anonymous usage counter may run. Silent
+                // autostart launches skip the question and keep the stored answer.
+                try
+                {
+                    Analytics.Start();
+                }
+                catch { }
 
                 var notifyIcon = new NotifyIcon();
                 var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("DwmLutGUI.smile.ico");
@@ -116,6 +124,21 @@ namespace DwmLutGUI
                     Disable_Click(null, null);
                     Close();
                 };
+
+                contextMenu.MenuItems.Add("-");
+
+                _analyticsItem = new MenuItem();
+                _analyticsItem.Text = "Send anonymous usage stats";
+                _analyticsItem.Checked = Analytics.IsEnabled;
+                _analyticsItem.Enabled = !Analytics.DisabledByEnvironment;
+                _analyticsItem.Click += delegate
+                {
+                    _analyticsItem.Checked = !_analyticsItem.Checked;
+                    Analytics.SetEnabled(_analyticsItem.Checked);
+                };
+                contextMenu.MenuItems.Add(_analyticsItem);
+
+                contextMenu.MenuItems.Add("-");
 
                 var exitItem = new MenuItem();
                 contextMenu.MenuItems.Add(exitItem);

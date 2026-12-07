@@ -28,11 +28,29 @@ POST /v1/ping
 -> 204
 
 GET /stats?token=<ANALYTICS_TOKEN>
+Authorization: Bearer <ANALYTICS_TOKEN>
 -> 200 application/json
 ```
 
 `/stats` returns 404 unless the token matches `ANALYTICS_TOKEN` from
-`/etc/colordwm-analytics.env`.
+`/etc/colordwm-analytics.env`. The token is compared in constant time.
+
+## Hardening
+
+- `events.jsonl` is capped (`-max-bytes`, default 64 MiB). Past the cap the server
+  answers 503 instead of filling the disk.
+- Rate limit: 20 events per minute per IP, burst 10. The limiter keys on the TCP
+  peer address, never on a client-supplied header, so it cannot be bypassed by
+  spoofing `X-Forwarded-For`. If you put a reverse proxy in front, start the
+  service with `-trust-proxy` so the real client address is used.
+- Request bodies are capped at 4 KiB, install ids are validated, text fields are
+  stripped of control characters and truncated.
+- HTTP server has read/write/idle timeouts and a 16 KiB header cap.
+- Reports are cached for 15 s (`-report-ttl`) instead of re-reading the log on
+  every request.
+- Service runs as `colordwm` with an empty capability set except
+  `CAP_NET_BIND_SERVICE`, plus a systemd sandbox (strict filesystem, no new
+  privileges, syscall filter, no executable memory).
 
 ## Deploy
 
@@ -46,8 +64,8 @@ It prints the generated stats token the first time. Save it.
 ## Read the numbers
 
 ```sh
-# over HTTP, from anywhere
-curl -s "https://bblab.lol/stats?token=<token>" | jq .
+# over HTTPS, from anywhere
+curl -s -H "Authorization: Bearer <token>" https://bblab.lol/stats | jq .
 
 # or on the box, no token needed
 sudo -u colordwm /usr/local/bin/colordwm-analytics -data=/var/lib/colordwm-analytics -report
@@ -70,8 +88,9 @@ sudo ufw allow 80/tcp
 sudo ufw allow 443/tcp
 ```
 
-## Privacy note for the README of the app
+## Privacy note
 
-> colordwm sends a random installation id, the app version and the Windows build
-> to the author's server once per launch and once a day while running. It is used
-> only to count installs and active users. No personal data is collected.
+The client sends a random installation id, the app version and the Windows build
+once per launch and once a day while running. It is used only to count installs
+and active users. No personal data is collected and the server keeps no request
+logs.

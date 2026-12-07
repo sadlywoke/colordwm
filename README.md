@@ -29,13 +29,15 @@ If the app reports *"Failed to load or initialize DLL"*, your Windows build chan
 
 ## Privacy
 
-colordwm sends one anonymous event when it starts and one per day while it runs:
-a random installation id (generated locally on first run), the app version and the
-Windows build number. Nothing else - no username, no hardware id, no monitor setup,
-no LUT paths, and the server stores no IP addresses. It exists purely to count
+colordwm asks once, on first run, whether it may send anonymous usage stats. If
+you keep it on, it sends one event when it starts and one per day while it runs:
+a random installation id (generated locally), the app version and the Windows
+build number. Nothing else - no username, no hardware id, no monitor setup, no
+LUT paths, and the server stores no IP addresses. It exists purely to count
 installs and active users.
 
-To opt out, set the environment variable `COLORDWM_NO_ANALYTICS=1`.
+Change your mind any time: **tray menu → Send anonymous usage stats**, or set the
+environment variable `COLORDWM_NO_ANALYTICS=1`.
 
 ## Found a bug?
 

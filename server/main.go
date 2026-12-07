@@ -4,32 +4,43 @@
 // so there is no database to maintain and nothing to lose if the service dies.
 //
 //	endpoint  POST /v1/ping   {"id":"<uuid>","e":"launch|heartbeat","v":"1.0.9","o":"26100","a":"x64"}
-//	report    GET  /stats?token=<ANALYTICS_TOKEN>
+//	report    GET  /stats?token=<ANALYTICS_TOKEN>   (or Authorization: Bearer <token>)
 //	health    GET  /healthz
 package main
 
 import (
+	"context"
+	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"golang.org/x/crypto/acme/autocert"
 )
 
 const (
-	maxBodyBytes  = 4 << 10
-	eventsFile    = "events.jsonl"
-	ratePerMinute = 20
+	maxBodyBytes     = 4 << 10
+	eventsFileName   = "events.jsonl"
+	ratePerMinute    = 20
+	rateBurst        = 10
+	defaultMaxBytes  = 64 << 20 // refuse new events past this, keeps a spammer from filling the disk
+	defaultReportTTL = 15 * time.Second
 )
+
+var errStoreFull = errors.New("event store is full")
 
 type incomingEvent struct {
 	ID      string `json:"id"`
@@ -51,21 +62,28 @@ type StoredEvent struct {
 }
 
 type store struct {
-	mu   sync.Mutex
-	path string
-	file *os.File
+	mu       sync.Mutex
+	path     string
+	file     *os.File
+	size     int64
+	maxBytes int64
+	fullFlag bool
 }
 
-func newStore(dir string) (*store, error) {
+func newStore(dir string, maxBytes int64) (*store, error) {
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return nil, err
 	}
-	path := filepath.Join(dir, eventsFile)
+	path := filepath.Join(dir, eventsFileName)
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o640)
 	if err != nil {
 		return nil, err
 	}
-	return &store{path: path, file: f}, nil
+	var size int64
+	if info, err := f.Stat(); err == nil {
+		size = info.Size()
+	}
+	return &store{path: path, file: f, size: size, maxBytes: maxBytes}, nil
 }
 
 func (s *store) append(ev StoredEvent) error {
@@ -77,7 +95,18 @@ func (s *store) append(ev StoredEvent) error {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, err = s.file.Write(line)
+
+	if s.maxBytes > 0 && s.size+int64(len(line)) > s.maxBytes {
+		if !s.fullFlag {
+			s.fullFlag = true
+			log.Printf("event store reached %d bytes, refusing new events", s.maxBytes)
+		}
+		return errStoreFull
+	}
+	s.fullFlag = false
+
+	n, err := s.file.Write(line)
+	s.size += int64(n)
 	return err
 }
 
@@ -101,6 +130,15 @@ func (s *store) events() []StoredEvent {
 		out = append(out, ev)
 	}
 	return out
+}
+
+func (s *store) close() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.file != nil {
+		s.file.Close()
+		s.file = nil
+	}
 }
 
 // ---- validation ----
@@ -142,15 +180,20 @@ type bucket struct {
 }
 
 type limiter struct {
-	mu      sync.Mutex
-	perIP   map[string]*bucket
-	rate    float64
-	burst   float64
-	lastGC  time.Time
+	mu     sync.Mutex
+	perIP  map[string]*bucket
+	rate   float64
+	burst  float64
+	lastGC time.Time
 }
 
 func newLimiter(perMinute, burst float64) *limiter {
-	return &limiter{perIP: map[string]*bucket{}, rate: perMinute / 60.0, burst: burst, lastGC: time.Now()}
+	return &limiter{
+		perIP:  map[string]*bucket{},
+		rate:   perMinute / 60.0,
+		burst:  burst,
+		lastGC: time.Now(),
+	}
 }
 
 func (l *limiter) allow(ip string) bool {
@@ -187,8 +230,8 @@ func (l *limiter) allow(ip string) bool {
 // ---- report ----
 
 type DayCount struct {
-	Date    string `json:"date"`
-	Installs int   `json:"installs"`
+	Date     string `json:"date"`
+	Installs int    `json:"installs"`
 }
 
 type Report struct {
@@ -332,6 +375,13 @@ type server struct {
 	store      *store
 	limiter    *limiter
 	statsToken string
+	trustProxy bool
+	reportTTL  time.Duration
+
+	cacheMu    sync.Mutex
+	cache      Report
+	cacheAt    time.Time
+	cacheValid bool
 }
 
 func (s *server) handlePing(w http.ResponseWriter, r *http.Request) {
@@ -340,7 +390,7 @@ func (s *server) handlePing(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	if !s.limiter.allow(clientIP(r)) {
+	if !s.limiter.allow(s.clientIP(r)) {
 		http.Error(w, "slow down", http.StatusTooManyRequests)
 		return
 	}
@@ -349,6 +399,11 @@ func (s *server) handlePing(w http.ResponseWriter, r *http.Request) {
 	defer body.Close()
 	raw, err := io.ReadAll(body)
 	if err != nil {
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			http.Error(w, "body too large", http.StatusRequestEntityTooLarge)
+			return
+		}
 		http.Error(w, "bad body", http.StatusBadRequest)
 		return
 	}
@@ -378,20 +433,25 @@ func (s *server) handlePing(w http.ResponseWriter, r *http.Request) {
 		Time:    time.Now().Unix(),
 	}
 	if err := s.store.append(ev); err != nil {
+		if errors.Is(err, errStoreFull) {
+			http.Error(w, "storage full", http.StatusServiceUnavailable)
+			return
+		}
 		log.Printf("write failed: %v", err)
 		http.Error(w, "storage error", http.StatusInternalServerError)
 		return
 	}
+
+	s.invalidateReport()
 	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *server) handleStats(w http.ResponseWriter, r *http.Request) {
-	token := r.URL.Query().Get("token")
-	if s.statsToken == "" || token != s.statsToken {
+	if !s.authorized(r) {
 		http.NotFound(w, r) // no hint that the route exists
 		return
 	}
-	rep := buildReport(s.store.events())
+	rep := s.report()
 	w.Header().Set("Content-Type", "application/json")
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
@@ -399,22 +459,78 @@ func (s *server) handleStats(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "text/plain")
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	io.WriteString(w, "ok\n")
 }
 
-func clientIP(r *http.Request) string {
-	if fwd := r.Header.Get("X-Forwarded-For"); fwd != "" {
-		if i := strings.IndexByte(fwd, ','); i > 0 {
-			return strings.TrimSpace(fwd[:i])
-		}
-		return strings.TrimSpace(fwd)
+func (s *server) authorized(r *http.Request) bool {
+	if s.statsToken == "" {
+		return false
 	}
-	host := r.RemoteAddr
-	if i := strings.LastIndexByte(host, ':'); i > 0 {
-		host = host[:i]
+	token := r.URL.Query().Get("token")
+	if token == "" {
+		const prefix = "Bearer "
+		auth := r.Header.Get("Authorization")
+		if len(auth) > len(prefix) && strings.EqualFold(auth[:len(prefix)], prefix) {
+			token = strings.TrimSpace(auth[len(prefix):])
+		}
+	}
+	if token == "" {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(token), []byte(s.statsToken)) == 1
+}
+
+func (s *server) report() Report {
+	s.cacheMu.Lock()
+	defer s.cacheMu.Unlock()
+
+	if s.cacheValid && time.Since(s.cacheAt) < s.reportTTL {
+		return s.cache
+	}
+	rep := buildReport(s.store.events())
+	s.cache = rep
+	s.cacheAt = time.Now()
+	s.cacheValid = true
+	return rep
+}
+
+func (s *server) invalidateReport() {
+	s.cacheMu.Lock()
+	s.cacheValid = false
+	s.cacheMu.Unlock()
+}
+
+// clientIP returns the address used for rate limiting. X-Forwarded-For is only
+// trusted when the service is explicitly deployed behind a proxy; otherwise any
+// client could pick a fresh fake IP per request and skate past the limiter.
+func (s *server) clientIP(r *http.Request) string {
+	if s.trustProxy {
+		if fwd := r.Header.Get("X-Forwarded-For"); fwd != "" {
+			if i := strings.IndexByte(fwd, ','); i > 0 {
+				return strings.TrimSpace(fwd[:i])
+			}
+			return strings.TrimSpace(fwd)
+		}
+		if real := r.Header.Get("X-Real-IP"); real != "" {
+			return strings.TrimSpace(real)
+		}
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
 	}
 	return host
+}
+
+func securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("X-Frame-Options", "DENY")
+		next.ServeHTTP(w, r)
+	})
 }
 
 func main() {
@@ -423,16 +539,23 @@ func main() {
 		httpAddr   = flag.String("http", ":80", "plain HTTP listen address (ACME + redirect)")
 		httpsAddr  = flag.String("https", ":443", "TLS listen address")
 		domain     = flag.String("domain", os.Getenv("ACME_DOMAIN"), "public hostname; enables automatic HTTPS when set")
+		trustProxy = flag.Bool("trust-proxy", false, "trust X-Forwarded-For / X-Real-IP (only behind a reverse proxy)")
+		maxBytes   = flag.Int64("max-bytes", defaultMaxBytes, "hard cap for events.jsonl, 0 disables")
+		reportTTL  = flag.Duration("report-ttl", defaultReportTTL, "how long a computed report is cached")
 		reportMode = flag.Bool("report", false, "print the report and exit")
 	)
 	flag.Parse()
 
 	statsToken := os.Getenv("ANALYTICS_TOKEN")
+	if statsToken == "" && !*reportMode {
+		log.Print("warning: ANALYTICS_TOKEN is empty, /stats is disabled")
+	}
 
-	st, err := newStore(*dataDir)
+	st, err := newStore(*dataDir, *maxBytes)
 	if err != nil {
 		log.Fatalf("open store: %v", err)
 	}
+	defer st.close()
 
 	if *reportMode {
 		printReport(buildReport(st.events()))
@@ -441,8 +564,10 @@ func main() {
 
 	srv := &server{
 		store:      st,
-		limiter:    newLimiter(ratePerMinute, 10),
+		limiter:    newLimiter(ratePerMinute, rateBurst),
 		statsToken: statsToken,
+		trustProxy: *trustProxy,
+		reportTTL:  *reportTTL,
 	}
 
 	mux := http.NewServeMux()
@@ -452,10 +577,26 @@ func main() {
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 	})
+	handler := securityHeaders(mux)
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 
 	if *domain == "" {
 		log.Printf("no -domain set: serving plain HTTP on %s", *httpAddr)
-		h := &http.Server{Addr: *httpAddr, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+		h := &http.Server{
+			Addr:              *httpAddr,
+			Handler:           handler,
+			ReadHeaderTimeout: 10 * time.Second,
+			ReadTimeout:       15 * time.Second,
+			WriteTimeout:      20 * time.Second,
+			IdleTimeout:       60 * time.Second,
+			MaxHeaderBytes:    16 << 10,
+		}
+		go func() {
+			<-ctx.Done()
+			shutdown(h)
+		}()
 		log.Fatal(h.ListenAndServe())
 	}
 
@@ -465,22 +606,48 @@ func main() {
 		Cache:      autocert.DirCache(filepath.Join(*dataDir, "certs")),
 	}
 
-	go func() {
-		h := &http.Server{
-			Addr:              *httpAddr,
-			Handler:           mgr.HTTPHandler(nil),
-			ReadHeaderTimeout: 10 * time.Second,
-		}
-		log.Printf("ACME/redirect listener on %s for %s", *httpAddr, *domain)
-		log.Fatal(h.ListenAndServe())
-	}()
-
+	acmeSrv := &http.Server{
+		Addr:              *httpAddr,
+		Handler:           mgr.HTTPHandler(nil),
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      20 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    16 << 10,
+	}
 	tlsSrv := &http.Server{
 		Addr:              *httpsAddr,
-		Handler:           mux,
+		Handler:           handler,
 		TLSConfig:         mgr.TLSConfig(),
 		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      20 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    16 << 10,
 	}
+
+	go func() {
+		log.Printf("ACME/redirect listener on %s for %s", *httpAddr, *domain)
+		if err := acmeSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			log.Printf("acme listener: %v", err)
+		}
+	}()
+
+	go func() {
+		<-ctx.Done()
+		log.Print("shutting down")
+		shutdown(acmeSrv)
+		shutdown(tlsSrv)
+	}()
+
 	log.Printf("HTTPS listening on %s for %s", *httpsAddr, *domain)
-	log.Fatal(tlsSrv.ListenAndServeTLS("", ""))
+	if err := tlsSrv.ListenAndServeTLS("", ""); err != nil && err != http.ErrServerClosed {
+		log.Fatal(err)
+	}
+}
+
+func shutdown(h *http.Server) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	h.Shutdown(ctx)
 }
