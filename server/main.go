@@ -313,9 +313,13 @@ func buildReport(events []StoredEvent) Report {
 		}
 		if v := version[id]; v != "" {
 			r.Versions[v]++
+		} else {
+			r.Versions["unknown"]++
 		}
 		if p := platform[id]; p != "" {
 			r.Platforms[p]++
+		} else {
+			r.Platforms["unknown"]++
 		}
 	}
 
