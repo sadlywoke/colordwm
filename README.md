@@ -27,6 +27,16 @@ A maintained fork of [ledoge/dwm_lut](https://github.com/ledoge/dwm_lut), kept a
 
 If the app reports *"Failed to load or initialize DLL"*, your Windows build changed DWM again - open an issue with your build number.
 
+## Privacy
+
+colordwm sends one anonymous event when it starts and one per day while it runs:
+a random installation id (generated locally on first run), the app version and the
+Windows build number. Nothing else - no username, no hardware id, no monitor setup,
+no LUT paths, and the server stores no IP addresses. It exists purely to count
+installs and active users.
+
+To opt out, set the environment variable `COLORDWM_NO_ANALYTICS=1`.
+
 ## Found a bug?
 
 Open an issue: **[github.com/sadlywoke/colordwm/issues](https://github.com/sadlywoke/colordwm/issues)**

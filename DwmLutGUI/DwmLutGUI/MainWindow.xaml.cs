@@ -50,6 +50,7 @@ namespace DwmLutGUI
 
                 InitializeComponent();
                 ApplyDarkMode();
+                Analytics.Start();
                 _viewModel = (MainViewModel)DataContext;
                 _applyOnCooldown = false;
 
