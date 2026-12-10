@@ -38,13 +38,13 @@ colordwm loads a 3D LUT into the Desktop Window Manager itself. Every frame DWM 
 
 | Requirement | Detail |
 |---|---|
-| OS | Windows 11 23H2, 24H2, 25H2, 26H2 (x64) |
+| OS | Windows 11 23H2, 24H2, 25H2, 26H2 (x64). Windows 10 and older Windows 11 builds take the legacy path - see below. |
 | Display | Any GPU DWM can composite; HDR LUTs need HDR enabled on that monitor |
 | Runtime | [Visual C++ Redistributable](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist) for the hook, .NET Framework 4.8 for the GUI |
 | Privileges | Administrator. The GUI is manifested `requireAdministrator` because it injects into `dwm.exe`. |
 
 > [!NOTE]
-> Windows 11 23H2 and newer only. Windows 10 is not a target and is not tested - the structures the hook depends on change with every DWM revision, and so do the offsets.
+> **Windows 10.** The legacy signature branch inherited from [ledoge/dwm_lut](https://github.com/ledoge/dwm_lut) is still compiled in and still attempted: below build 22000 the hook falls back to the exact-byte-signature and fixed-offset path that upstream shipped as Windows 10 20H2 / 21H1 support. Nothing rejects it. What it does not have is a maintainer with a Windows 10 machine, so the current status is *untested*, not *removed*. If you run 1904x, press Apply and send the log either way - it either works and the docs get a supported row, or the log says which signature did not match.
 
 ## Install
 
@@ -99,12 +99,16 @@ The offsets, byte signatures and swap-chain discovery for each Windows build are
 
 ## Compatibility
 
-| Windows 11 | Build | State |
+| Windows | Build | State |
 |---|---|---|
-| 23H2 | 22631 | supported |
-| 24H2 | 26100 | supported |
-| 25H2 | 26200 | supported |
-| 26H2 | 26300 | supported, current test target |
+| 11 23H2 | 22631 | supported |
+| 11 24H2 | 26100 | supported |
+| 11 25H2 | 26200 | supported |
+| 11 26H2 | 26300 | supported, current test target |
+| 11 21H2 - 22H2 | 22000 - 22621 | legacy branch, unverified |
+| 10 20H2 - 22H2 | 19042 - 19045 | legacy branch, unverified |
+
+The last two rows are the exact-byte-signature path this fork inherited from upstream, which shipped it as Windows 10 20H2 / 21H1 support. It is compiled in and attempted on those builds; it is simply not tested here. A log from either row is more useful than an issue saying it does not work.
 
 DWM changes between cumulative updates can move an offset even inside a supported release. If a build stops working, the log says where the hook gave up - that is what makes it fixable.
 

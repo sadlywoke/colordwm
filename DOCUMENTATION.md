@@ -114,12 +114,26 @@ not subject to the manifest-based lies `GetVersionEx` tells:
 | `>= 26100` | 24H2 | `isWindows11_24h2` |
 | `>= 22621` | 23H2 | `isWindows11_23h2`, `isWindows11` |
 | `>= 22000` | any other Windows 11 | `isWindows11` |
-| below | Windows 10 and older | `isWindows11 = false` |
+| below | Windows 10, and Windows 11 21H2 | `isWindows11 = false` -> legacy branch |
 
-When the last line is taken, no signature branch matches, `RunDwmInit()` returns
-non-zero, and the GUI reports *"Failed to load or initialize DLL"*. That is the
-expected outcome on an unsupported build - not a bug to work around. Windows 10
-is not a target: the structures are different, not merely offset.
+Three branches, not two. When every gate misses, `isWindows11` stays false and the
+scanner falls into the **legacy branch**: the fixed-offset, exact-byte-signature path
+this fork inherited from [ledoge/dwm_lut](https://github.com/ledoge/dwm_lut), which
+shipped it as Windows 10 20H2 / 21H1 support (builds 19042 / 19043). Windows 11 21H2
+(build 22000) is caught by the `>= 22000` gate, so in practice the legacy branch means
+Windows 10.
+
+That branch still works the old way: `memcmp` against the full byte sequence with no
+wildcards, the `COverlayContext_OverlaysEnabled` match taken at `address - 0x7`, the
+DirectFlip predicate at the second match minus `0xa`, and `g_pOverlayTestMode` derived
+from the displacement at `address - 5`. When the signatures miss, `RunDwmInit()`
+returns non-zero and the GUI reports *"Failed to load or initialize LUT hook DLL"*.
+
+What it does not have is testing. The current maintainer has no Windows 10 machine, so
+the branch is *unverified* here rather than removed - which is the honest state of it,
+and why the compatibility table lists those builds separately from the supported ones.
+An exact-byte signature only matches the build it was dumped from, so a 19045 image may
+well not match a signature extracted from 19042, and a log is the only way to find out.
 
 ---
 
@@ -142,12 +156,21 @@ else is logged.
 
 The values that cannot be derived from the pattern are kept per build:
 
-| Constant | 24H2 | 25H2 / 26H2 |
-|---|---|---|
-| `COverlayContext_DeviceClipBox_offset` | `0x53E8` | `0x7698` |
-| `IOverlaySwapChain_HardwareProtected` | `0x64` | `0x4C` |
-| `IOverlaySwapChain` -> `IDXGISwapChain` vtable slot | - | `0x108` |
-| Legacy Windows 11 clip box offset | `0x466C` | - |
+| Constant | Legacy (Win10 / 11 21H2) | 11 22H2 - 23H2 | 24H2 | 25H2 / 26H2 |
+|---|---|---|---|---|
+| `COverlayContext_DeviceClipBox_offset` | `-0x120` | `0x466C` | `0x53E8` | `0x7698` |
+| `IOverlaySwapChain_HardwareProtected` | `-0xBC` | `-0x144` | `0x64` | `0x4C` |
+| `IOverlaySwapChain` -> `IDXGISwapChain` | `-0x118` | `0xE0` | `0x108` | `0x108` (vtable slot) |
+
+The legacy column is the branch section 5 describes, and its offsets are *negative*
+because the structure was walked backwards from the swap chain where the newer branches
+use forward offsets. It also uses exact `memcmp` signatures instead of wildcard masks,
+so it is the least tolerant code in the file.
+
+On 25H2 the `0x108` is `IOverlaySwapChain_GetSwapChain_vtable_offset_w11_25h2`, a vtable
+slot rather than a direct pointer offset, and the swap chain itself is found at runtime -
+`g_DynamicSwapChainOffset` is resolved from the context instead of hard-coded, which is
+why that build tolerates the frame layout changing again.
 
 There is a comment in the source worth keeping: an earlier 25H2 build used a
 "`48 8D 05` within 500 bytes" heuristic to find
@@ -393,12 +416,20 @@ The workflow that works, in order:
 
 ## 15. Compatibility
 
-| Windows 11 | Build | State |
+| Windows | Build | State |
 |---|---|---|
-| 23H2 | 22631 | supported |
-| 24H2 | 26100 | supported |
-| 25H2 | 26200 | supported |
-| 26H2 | 26300 | supported, current test target |
+| 11 23H2 | 22631 | supported |
+| 11 24H2 | 26100 | supported |
+| 11 25H2 | 26200 | supported |
+| 11 26H2 | 26300 | supported, current test target |
+| 11 21H2 - 22H2 | 22000 - 22621 | legacy branch, unverified |
+| 10 20H2 - 22H2 | 19042 - 19045 | legacy branch, unverified |
+
+The last two rows reach the legacy scanner described in section 5. It is compiled in,
+it runs, and upstream shipped it as Windows 10 20H2 / 21H1 support. It is not tested by
+this fork. Because it matches exact bytes rather than wildcard patterns, whether 19045
+still matches a signature extracted from 19042 is an open question that only a log from
+such a machine answers.
 
 Cumulative updates can move an offset inside a supported release. The log is what
 turns "it broke" into a fix.

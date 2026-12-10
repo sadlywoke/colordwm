@@ -20,6 +20,10 @@ it needs a documentation change in the same pull request.
 - Fixes that make the hook survive a case it currently fails: a monitor layout, a pixel
   format, an HDR transition, a DWM restart, a fast user switch, a resolution change.
 - Crash reports with a log that actually shows where it gave up.
+- **A log from Windows 10 (1904x) or Windows 11 21H2.** Nobody on the project owns one,
+  which is the entire reason those builds say "unverified" in the compatibility table.
+  Press Apply once, keep `C:\DWMLOG\dwm.log`, open an issue. Works or fails, both outcomes
+  are worth having.
 - Performance work in the Present path. It runs on every composed frame, on every monitor.
 - README and DOCUMENTATION corrections where the text no longer matches the code.
 - Translation of the user-facing strings in the GUI, if you also maintain it.
@@ -33,7 +37,8 @@ it needs a documentation change in the same pull request.
 - Formatting-only pull requests. The diff noise costs more than the tidiness gains.
 - Anything that phones home, adds telemetry, or touches the network from inside the hook
   DLL. The hook is offline by design and stays that way.
-- Reintroducing Windows 10 support. It is not an offset problem; the structures differ.
+- Changing the legacy branch without a log from a machine that reaches it. That code path
+  is inherited, exact-byte, and untested here; it does not need tidying, it needs evidence.
 
 ---
 
@@ -165,6 +170,11 @@ reach. Say in the pull request which rows you actually covered.
 | 10 | Sign out and back in | loader lock, `DllMain` detach |
 | 11 | DRM content in a protected app | hardware-protected surfaces must be skipped |
 | 12 | Fast user switch | second DWM session, second injection |
+
+Rows 1-12 are the Windows 11 matrix. The legacy branch that Windows 10 and 21H2 fall into
+has no row because there is no machine here to run it on - if you have one, a single Apply
+plus the log is a valid contribution on its own, and it is the only way that branch goes
+from "compiled in" to "supported".
 
 Plus, for anything that touches parsing: a valid 17-point cube, a valid 65-point cube, a
 2-point cube, a 128-point cube, a truncated file, a file with a 100000-point header and a
