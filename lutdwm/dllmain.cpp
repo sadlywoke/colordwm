@@ -27,7 +27,7 @@
 #define LOG_FILE_PATH R"(C:\DWMLOG\dwm.log)"
 #define MAX_LOG_FILE_SIZE 20 * 1024 * 1024
 // Logging stays enabled in release builds on purpose: bug reports need the log
-// (see README "Found a bug?"). LOG_ONLY_ONCE keeps it to one line per site.
+// (see CONTRIBUTING.md, "Reporting a bug"). LOG_ONLY_ONCE keeps it to one line per site.
 #if defined(_DEBUG) || 1
 #define DEBUG_MODE true
 #else
