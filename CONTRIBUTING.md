@@ -1,60 +1,52 @@
 # Contributing to colordwm
 
-Thanks for looking at the source. This project hooks the Windows compositor, so the bar
-for a patch is a little different from a normal app: a change that compiles and looks
-correct can still hang the desktop on logoff, or silently stop applying the LUT in
-fullscreen games. This document is what a usable contribution looks like here.
+Thanks for reading the source. This project hooks the Windows compositor, so a patch is
+judged a little differently here than in a normal app. Code can compile and look correct,
+and still hang the desktop at logoff or stop applying the LUT in games. This page
+describes the kind of change that gets merged.
 
-Read [DOCUMENTATION.md](DOCUMENTATION.md) first if you have not. It describes the
-architecture, the per-build constants, the injection lifecycle and the logging. Almost
-every question about *how* something works is answered there, and a patch that contradicts
-it needs a documentation change in the same pull request.
+Read [DOCUMENTATION.md](DOCUMENTATION.md) first. It explains the architecture, the
+per-build constants, the injection path and the log. Most questions about *how* something
+works are answered there. If your patch makes that page wrong, update it in the same pull
+request.
 
 ---
 
-## What is wanted
+## What we want
 
 **Very welcome**
 
-- Support for a new Windows 11 build, or a fix for one that moved under a cumulative update.
-- Fixes that make the hook survive a case it currently fails: a monitor layout, a pixel
-  format, an HDR transition, a DWM restart, a fast user switch, a resolution change.
-- Crash reports with a log that actually shows where it gave up.
-- **A log from Windows 10 (1904x) or Windows 11 21H2.** Nobody on the project owns one,
-  which is the entire reason those builds say "unverified" in the compatibility table.
-  Press Apply once, keep `C:\DWMLOG\dwm.log`, open an issue. Works or fails, both outcomes
-  are worth having.
-- Performance work in the Present path. It runs on every composed frame, on every monitor.
-- README and DOCUMENTATION corrections where the text no longer matches the code.
-- Translation of the user-facing strings in the GUI, if you also maintain it.
+- Support for a new Windows 11 build, or a fix for one that moved after a Windows update.
+- Fixes for cases that fail today: a monitor layout, a pixel format, an HDR switch, a DWM restart, a fast user switch, a resolution change.
+- Crash reports that come with a log. Without the log there is nothing to look at.
+- **A log from Windows 10 (1904x) or Windows 11 21H2.** Nobody on the project owns such a machine. That is why those builds say "untested" in the compatibility table. Press Apply once, keep `C:\DWMLOG\dwm.log` and open an issue. Working or not, the log is useful.
+- Speed work in the Present path. That code runs for every frame, on every monitor.
+- Corrections to README or DOCUMENTATION where the text no longer matches the code.
+- Translations of the text in the app, if you can also keep them updated.
 
 **Not wanted**
 
-- Rewrites of the hooking strategy without a failing case behind them. "MinHook is old"
-  is not a case. "This crashes on 26200.7xxx after a resolution change, here is the log"
-  is a case.
-- A dependency added for something the Win32 API or ten lines of C already do.
-- Formatting-only pull requests. The diff noise costs more than the tidiness gains.
-- Anything that phones home, adds telemetry, or touches the network from inside the hook
-  DLL. The hook is offline by design and stays that way.
-- Changing the legacy branch without a log from a machine that reaches it. That code path
-  is inherited, exact-byte, and untested here; it does not need tidying, it needs evidence.
+- A new hooking strategy with no failing case behind it. "MinHook is old" is not a case. "This crashes on 26200.7xxx after a resolution change, log attached" is a case.
+- A new dependency for something Win32 or ten lines of C already do.
+- Pull requests that only change formatting. The diff noise costs more than the gain.
+- Anything that sends data out, adds telemetry, or uses the network from inside the hook DLL. The hook works offline and stays that way.
+- Changes to the inherited Windows 10 path with no log from a machine that reaches it. That code does not need cleaning up. It needs evidence.
 
 ---
 
 ## Prerequisites
 
-| Tool | Version | Why |
+| Tool | Version | Why you need it |
 |---|---|---|
 | Visual Studio 2022 | 17.x | The C++ project uses toolset `v143` and `stdcpplatest`. |
 | VS workload | *Desktop development with C++* | Builds `lutdwm.dll`. |
-| VS workload | *.NET desktop development* | Builds the WPF GUI. |
+| VS workload | *.NET desktop development* | Builds the app. |
 | [vcpkg](https://vcpkg.io) | current | Provides `minhook`, the only C++ dependency. |
-| Windows 11 | 23H2 or newer, x64 | The thing under test. |
+| Windows 11 | 23H2 or newer, x64 | What you are testing on. |
 
-`lutdwm/vcpkg.json` declares the manifest; there is no baseline pinned, so vcpkg resolves
-`minhook` from its current registry. If a vcpkg update ever breaks the build, that is a
-bug worth reporting with the vcpkg commit hash in the report.
+`lutdwm/vcpkg.json` declares the dependency. No baseline is pinned, so vcpkg takes
+`minhook` from its current registry. If a vcpkg update breaks the build, report it and
+include the vcpkg commit hash.
 
 ---
 
@@ -66,7 +58,7 @@ cd colordwm
 vcpkg integrate install
 ```
 
-Open `lutdwm.sln`, select **x64 / Release**, build. Or from a developer prompt:
+Open `lutdwm.sln`, pick **x64 / Release** and build. Or run this in a developer prompt:
 
 ```powershell
 msbuild lutdwm.sln /p:Configuration=Release /p:Platform=x64
@@ -75,155 +67,153 @@ msbuild lutdwm.sln /p:Configuration=Release /p:Platform=x64
 | Output | Path |
 |---|---|
 | Hook DLL | `lutdwm\x64\Release\dwm_lut.dll` |
-| GUI | `DwmLutGUI\DwmLutGUI\bin\Release\DwmLutGUI.exe` |
+| App | `DwmLutGUI\DwmLutGUI\bin\Release\DwmLutGUI.exe` |
 
-To run a local build, copy `dwm_lut.dll` next to `DwmLutGUI.exe` and launch the GUI. The
-injector stages the DLL from the GUI's own directory into `%ProgramData%\colordwm`, so it
-picks up whatever you just built. No registration, no installer.
+To test your build, copy `dwm_lut.dll` next to `DwmLutGUI.exe` and start the app. The app
+copies the DLL from its own folder into `%ProgramData%\colordwm`, so it always uses the one
+you just built. Nothing is registered and nothing is installed.
 
-**Debug builds work**, and they are the right way to step through the hook: attach the
-debugger to `dwm.exe` *before* pressing Apply, set a breakpoint in
-`COverlayContext_Present_hook`, then inject. Do not leave a debug build applied while you
-work - a breakpoint hit inside Present freezes the entire desktop, which is survivable but
-annoying, and on a laptop it will look like a hang.
+**Debug builds work.** They are the right way to follow the hook: attach the debugger to
+`dwm.exe` *before* you press Apply, set a breakpoint in `COverlayContext_Present_hook`, then
+inject. Do not leave a debug build applied while you work. A breakpoint inside Present
+freezes the whole desktop. That does not break anything, but it looks like a hang.
 
-Rebuilding the hook while it is loaded in DWM does **not** reload it. Press **Disable**,
-copy the new DLL, press **Apply**.
+Rebuilding the DLL does **not** reload it. Press **Disable**, copy the new DLL, press
+**Apply**.
 
 ---
 
 ## Where things live
 
-| Path | What changes there |
+| Path | What you change there |
 |---|---|
-| `lutdwm/dllmain.cpp` | Everything in-process: build detection, AOB scanning, hook bodies, D3D device and shader, LUT parsing, log lines. |
-| `lutdwm/noise.h` | Blue-noise table for the SDR dither. Generated data - do not hand-edit. |
-| `DwmLutGUI/Injector.cs` | Staging, DACL, `LoadLibrary` injection, remote export calls, unload, legacy cleanup. |
-| `DwmLutGUI/MainViewModel.cs` | Monitor model, `config.xml`, toggle key. |
-| `DwmLutGUI/Analytics.cs` | Consent, the counter, `COLORDWM_NO_ANALYTICS`. |
-| `server/` | Go collector for the install counter. Separate binary, separate deploy. |
+| `lutdwm/dllmain.cpp` | Everything inside DWM: build detection, pattern scanning, hook bodies, the D3D device and shader, LUT reading, log lines. |
+| `lutdwm/noise.h` | The blue-noise table used for SDR dithering. It is generated data. Do not edit it by hand. |
+| `DwmLutGUI/Injector.cs` | Copying files, setting permissions, `LoadLibrary` injection, remote calls, unload, cleanup of old versions. |
+| `DwmLutGUI/MainViewModel.cs` | The monitor list, `config.xml`, the toggle key. |
+| `DwmLutGUI/Analytics.cs` | The consent prompt, the counter, `COLORDWM_NO_ANALYTICS`. |
+| `server/` | The Go service that counts installs. It is a separate program with its own deploy. |
 
-Two binaries and one optional service. If a patch needs a third process, it needs a reason.
+Two programs and one optional service. If a patch needs a third program, it needs a good
+reason.
 
 ---
 
-## Coding standards
+## Coding rules
 
-Match the file you are editing. The hook is `dllmain.cpp` - one large translation unit,
-tabs for indentation, Win32 types, C-style casts, `NULL` rather than `nullptr`, brace on
-its own line. The GUI is C# 7.3 on .NET Framework 4.8 - no records, no nullable reference
-types, no `switch` expressions.
+Follow the file you are editing. The hook is `dllmain.cpp`: one large file, tab
+indentation, Win32 types, C-style casts, `NULL` instead of `nullptr`, and the brace on its
+own line. The app is C# 7.3 on .NET Framework 4.8: no records, no nullable reference types,
+no `switch` expressions.
 
-Rules that matter more than style:
+These rules matter more than style:
 
-**Validate before you trust.** The hook runs inside `dwm.exe`. A wild pointer does not
-throw, it takes the desktop down with it. Every read from a structure whose layout is
-inferred from a signature scan gets validated against something known - a swapchain width,
-a module range, a format enum - before it is used. A context that cannot be resolved is
-skipped, never guessed.
+**Check a value before you use it.** The hook runs inside `dwm.exe`. A bad pointer does not
+throw an error. It takes the desktop down. When you read a structure whose layout you found
+by pattern scanning, compare it with something you know first: a swapchain width, a module
+range, a format value. If it does not match, skip that frame. Never guess.
 
-**Nothing in `DllMain`.** It calls `DisableThreadLibraryCalls` and returns `TRUE`. No file
-I/O, no allocation, no MinHook, no D3D. Anything that needs to happen at load time goes in
+**Do nothing in `DllMain`.** It calls `DisableThreadLibraryCalls` and returns `TRUE`. No
+file access, no allocation, no MinHook, no D3D. Anything that must run at load time goes in
 `DwmLutInitialize`, which the injector calls on its own thread after `LoadLibrary` returns.
-The loader lock is the single most common cause of "DWM hangs at logoff" in compositor
-tools; do not hand it new work.
+The loader lock is the most common cause of "DWM hangs at logoff" in projects like this
+one. Do not give it more work.
 
-**Bounds on everything that comes from outside.** `ParseLUT` reads a file the user drops
-in. `LUT_3D_SIZE` is validated to `2..128` before allocation, short files are rejected, and
-the read loops are bounded by that size. New parsers follow the same shape: size check,
-allocation check, every loop bounded, every early return closes what it opened.
+**Put a limit on everything that comes from outside.** `ParseLUT` reads a file the user
+drops in. `LUT_3D_SIZE` is checked against `2..128` before memory is allocated. Short files
+are rejected. Every read loop is limited by that size. New readers follow the same shape:
+check the size, check the allocation, limit every loop, and close what you opened on every
+early return.
 
-**Teams with a shared lifetime get a mutex and a shutdown flag.** The lookup cache, the
-active-target list and the primary HDR context are mutex protected, and every hook body
-checks `g_shuttingDown` before touching them. A new shared object either joins that pattern
-or does not get added.
+**Shared data gets a mutex and a shutdown flag.** The lookup cache, the active target list
+and the primary HDR context are mutex protected. Every hook body checks `g_shuttingDown`
+before it touches them. A new shared object joins that pattern or does not get added.
 
-**Restore what you patch.** If a change writes to DWM memory, `DwmLutShutdown` must put the
-original value back, and it must be safe to call twice.
+**Undo what you patch.** If your code writes to DWM memory, `DwmLutShutdown` must put the
+old value back. It must also be safe to call twice.
 
-**One log line per failure, via `LOG_ONLY_ONCE`.** A repeating failure inside Present fires
-thousands of times a second. Every distinct message is written once per process so a log is
-readable and a disk does not fill.
+**One log line per failure, through `LOG_ONLY_ONCE`.** A failure inside Present can happen
+thousands of times per second. Each message is written once per process, so the log stays
+readable and the disk does not fill.
 
-**No quiet behaviour changes to the LUT pipeline.** If the output colour moves, say so in
-the pull request and include before/after screenshots or a measured delta.
+**Do not change the LUT output by accident.** If colours look different after your change,
+say so in the pull request and add before/after screenshots or a measured difference.
 
 ---
 
-## Testing before you open a pull request
+## Test before you open a pull request
 
-There is no automated test suite - it would need a live compositor, which is the hard part.
-The matrix below is what a maintainer runs, and what you should run on the change you can
-reach. Say in the pull request which rows you actually covered.
+There is no automated test suite. Testing this needs a live compositor, and that is the
+hard part. The list below is what a maintainer runs. Run the rows your hardware allows, and
+say in the pull request which ones you did.
 
-| | Case | Why it breaks |
+| | Case | Why it can break |
 |---|---|---|
-| 1 | SDR, single monitor, windowed | Baseline |
-| 2 | SDR, single monitor, borderless fullscreen game | `OverlayTestMode` / promotion |
-| 3 | SDR, two monitors, different LUTs | context to monitor resolution |
-| 4 | HDR on, HDR LUT assigned | FP16 path, `isWindows11_25h2` branches |
-| 5 | Toggle HDR off and on with the app running | LUT switching, context expiry |
-| 6 | Apply, re-Apply, Apply again | idempotency, hook reinstallation |
-| 7 | Disable, then Apply | full teardown and reload |
-| 8 | Change resolution while applied | buffer resize path |
-| 9 | Hot-plug a monitor while applied | context recycling |
-| 10 | Sign out and back in | loader lock, `DllMain` detach |
-| 11 | DRM content in a protected app | hardware-protected surfaces must be skipped |
-| 12 | Fast user switch | second DWM session, second injection |
+| 1 | SDR, one monitor, windowed | The normal case |
+| 2 | SDR, one monitor, borderless fullscreen game | `OverlayTestMode` and promotion |
+| 3 | SDR, two monitors, different LUTs | Matching a frame to the right monitor |
+| 4 | HDR on, HDR LUT assigned | The FP16 path and the `isWindows11_25h2` branches |
+| 5 | Turn HDR off and on while the app runs | LUT switching and context expiry |
+| 6 | Apply, apply again, apply once more | Repeating Apply must be safe |
+| 7 | Disable, then Apply | Full teardown and reload |
+| 8 | Change resolution while applied | Buffer resize |
+| 9 | Plug in a monitor while applied | Reused contexts |
+| 10 | Sign out and back in | The loader lock and `DllMain` detach |
+| 11 | DRM video in a protected program | Protected surfaces must be skipped |
+| 12 | Fast user switch | A second DWM session and a second injection |
 
-Rows 1-12 are the Windows 11 matrix. The legacy branch that Windows 10 and 21H2 fall into
-has no row because there is no machine here to run it on - if you have one, a single Apply
-plus the log is a valid contribution on its own, and it is the only way that branch goes
-from "compiled in" to "supported".
+Rows 1 to 12 are the Windows 11 list. The inherited path used by Windows 10 and 21H2 has no
+row, because there is no machine here to run it. If you have one, a single Apply plus the
+log is a valid contribution. It is the only way that path moves from "built in" to
+"supported".
 
-Plus, for anything that touches parsing: a valid 17-point cube, a valid 65-point cube, a
-2-point cube, a 128-point cube, a truncated file, a file with a 100000-point header and a
-file with garbage instead of numbers. None of them may crash DWM.
+If your change touches reading files, also try: a valid 17-point cube, a valid 65-point
+cube, a 2-point cube, a 128-point cube, a truncated file, a file that claims 100000 points,
+and a file full of text instead of numbers. None of them may crash DWM.
 
-The log after each run is part of the test. `C:\DWMLOG\dwm.log` should show the module,
-the detected build, `DWM HOOK DLL INITIALIZATION. START LOGGING`, and the
-`OverlayTestMode` line. Anything else in it is either your bug or something to mention.
+The log is part of the test. After a normal run, `C:\DWMLOG\dwm.log` should show the module,
+the detected build, `DWM HOOK DLL INITIALIZATION. START LOGGING`, and the `OverlayTestMode`
+line. Anything else is either your bug or something worth mentioning.
 
 ---
 
-## Adding support for a new Windows build
+## Add support for a new Windows build
 
-This is the most useful kind of patch and the one with the clearest recipe. The full
-version is section 14 of [DOCUMENTATION.md](DOCUMENTATION.md). Short form:
+This is the most useful patch you can send, and the steps are always the same. The long
+version is section 14 of [DOCUMENTATION.md](DOCUMENTATION.md). Short version:
 
-1. **Get the binary.** Create `C:\DWMLOG\dumpdwmcore.on` and `C:\DWMLOG\crashlog.on`, then
-   press Apply once. You now have `C:\DWMLOG\dwmcore.loaded.dll`, the exact module that is
+1. **Get the file.** Create `C:\DWMLOG\dumpdwmcore.on` and `C:\DWMLOG\crashlog.on`, then
+   press Apply once. You now have `C:\DWMLOG\dwmcore.loaded.dll`, a copy of the exact module
    running on your machine.
-2. **Find the symbols** in IDA or Ghidra. They are stripped but the shapes are
-   recognisable: `COverlayContext::Present` thunks to the overlay swap chain,
-   `OverlaysEnabled` is a small bool-returning function, the promotion predicates return
-   bool and take two or three arguments.
-3. **Extract signatures** with wildcards over every displacement and immediate that changes
-   between builds. `aob_match_inverse` treats bytes as literal; anything you are unsure
-   about belongs in a wildcard, and the pattern belongs next to the existing ones for that
-   family.
-4. **Gate the build.** Add a `versionInfo` entry with the build number in `RunDwmInit`, and
-   fall through to the nearest existing branch when the structures did not move. Read the
-   existing gates before adding one; 25H2 and 26H2 share a branch on purpose.
-5. **Re-derive the constants** - clip-box offset, `IOverlaySwapChain_HardwareProtected`,
-   the `IDXGISwapChain` vtable slot - by inspecting the context layout in the dump. Put
-   them in the table in section 6 of the documentation, not just in the source.
-6. **Only hook a function you verified.** There is a comment in `dllmain.cpp` about a
-   25H2 build where a "`48 8D 05` within 500 bytes" heuristic hooked a random `lea` in the
-   middle of a function and corrupted the compositor. Heuristics that guess at a symbol
-   are how that happened.
-7. **Run the matrix** as far as your hardware allows, and attach the log. A signature change
-   without a log is not reviewable - there is no way to tell whether you found `Present` or
-   something that looks like it.
+2. **Find the functions** in IDA or Ghidra. The symbols are stripped, but the shapes are
+   easy to spot. `COverlayContext::Present` jumps to the overlay swap chain.
+   `OverlaysEnabled` is a small function that returns a bool. The promotion functions also
+   return a bool and take two or three arguments.
+3. **Write the pattern** with wildcards over every displacement and immediate that changes
+   between builds. `aob_match_inverse` matches bytes literally, so anything you are not sure
+   about must be a wildcard. Put the pattern next to the existing ones for that family.
+4. **Gate the build.** Add a `versionInfo` entry with the build number in `RunDwmInit`. If
+   the structures did not move, use the nearest existing branch instead. Read the existing
+   gates before you add one: 25H2 and 26H2 share a branch on purpose.
+5. **Recalculate the constants**: clip-box offset, `IOverlaySwapChain_HardwareProtected`,
+   and the `IDXGISwapChain` slot. Do it by reading the context layout in the dump. Add them
+   to the table in section 6 of the documentation, not only to the source.
+6. **Only hook a function you have checked.** There is a comment in `dllmain.cpp` about a
+   25H2 build where a "`48 8D 05` within 500 bytes" guess hooked a random instruction in the
+   middle of a function and corrupted the compositor. Guessing at a symbol is how that
+   happened.
+7. **Run the list** as far as your hardware allows, and attach the log. A pattern change
+   without a log cannot be reviewed, because nobody can tell whether you found `Present` or
+   something that only looks like it.
 
-If you get as far as a dump and a log but cannot finish the signature work, open an issue
-with both attached. That is a useful contribution on its own.
+If you get the dump and the log but cannot finish the pattern work, open an issue with both
+files attached. That is a useful contribution by itself.
 
 ---
 
 ## Commits and pull requests
 
-Commit subjects are imperative and specific, no prefix convention:
+Write the subject like an order, and be specific. No prefix convention:
 
 ```
 Fix clip box resolution on 25H2 after a resolution change
@@ -231,101 +221,83 @@ Serve analytics on loopback behind Cloudflare Tunnel
 Release v1.0.11
 ```
 
-Body text is optional but expected for anything non-obvious: what was wrong, what the
-failure looked like, what the fix assumes. Wrap at about 80 columns. Version bumps are
-their own commit and must update the `Current Version:` line in `README.md` - the in-app
-update check parses that exact string, and forgetting it means nobody is told about the
-release.
+A body is optional, but expected for anything that is not obvious: what was wrong, what the
+failure looked like, what your fix assumes. Wrap lines at about 80 columns. A version bump
+is its own commit, and it must update the `Current Version:` line in `README.md`. The app's
+update check reads that exact string. If you forget it, nobody is told about the release.
 
-A pull request should contain:
+A pull request should have:
 
 - [ ] What breaks without the change, and on which build.
 - [ ] The log lines that show it, before and after.
-- [ ] Which rows of the test matrix you ran.
-- [ ] Any behaviour change the user can see, stated plainly.
-- [ ] A documentation update if a constant, path, or supported build changed.
-- [ ] One commit, or a small series where each commit stands on its own.
+- [ ] Which rows of the test list you ran.
+- [ ] Any change the user can see, in plain words.
+- [ ] A documentation update if a constant, a path or a supported build changed.
+- [ ] One commit, or a short series where each commit makes sense alone.
 
-Keep pull requests to one concern. A new build signature plus a README rewrite cannot be
-reviewed together because there is no way to tell which half broke the test that failed.
+Keep a pull request to one subject. A new build pattern plus a README rewrite cannot be
+reviewed together, because nobody can tell which half broke the test that failed.
 
-Branch from `master`, target `master`. Force-push your own branch as much as you like
-before review; after review starts, add commits instead so the reviewer can see what
+Branch from `master` and target `master`. Force-push your own branch as much as you like
+before review. Once review starts, add commits instead, so the reviewer can see what
 changed.
 
 ---
 
-## Reporting a bug
+## Report a bug
 
 Good reports get fixed. The difference is almost always the log.
 
 Include:
 
-1. **`winver` output** - the full build number, e.g. `26300.9974`. "Windows 11 latest" is
-   not a build number, and every DWM revision is its own target.
-2. **`C:\DWMLOG\dwm.log`**, from an Apply that reproduced the problem. If the app said
-   "Failed to load or initialize the LUT hook DLL", this file is the only thing that says where it gave
-   up.
-3. **The monitor layout** - how many displays, their resolutions and scaling, SDR or HDR
-   per display.
-4. **What you did** - Apply, re-Apply, resolution change, hot-plug, sign out, game launch.
-5. **What happened** - the exact message, the screen going black, the desktop restarting,
-   the LUT applying to the wrong monitor.
-6. **`C:\DWMLOG\crashlog.on`** in place if `dwm.exe` crashed. That produces
-   `C:\DWMLOG\dwm.log` entries with the faulting module and address, which is what
-   identifies whether the crash is in the hook, in DWM, or in a driver.
+1. **`winver` output.** Give the full build number, for example `26300.9974`. "Latest Windows 11" is not a build number, and every DWM revision is a separate target.
+2. **`C:\DWMLOG\dwm.log`**, from an Apply that showed the problem. If the app said "Failed to load or initialize the LUT hook DLL", this file is the only thing that says where it stopped.
+3. **Your monitor layout.** How many displays, their resolutions and scaling, and whether each one is in SDR or HDR.
+4. **What you did.** Apply, apply again, change resolution, plug in a monitor, sign out, start a game.
+5. **What happened.** The exact message, a black screen, the desktop restarting, or the LUT landing on the wrong monitor.
+6. **`C:\DWMLOG\crashlog.on`** if `dwm.exe` crashed. This adds lines to `C:\DWMLOG\dwm.log` with the faulting module and address, which tells us whether the crash is in the hook, in DWM, or in a driver.
 
-If DWM crashed and restarted, the desktop comes back uncalibrated - that is expected, the
-hook does not survive a compositor restart. Press Apply again after you have the log.
+If DWM crashed and restarted, the desktop comes back without the LUT. That is expected: the
+hook does not survive a compositor restart. Press Apply again after you have saved the log.
 
-Do not attach a full memory dump of `dwm.exe` to a public issue. It contains the contents
-of your screen. If a dump is needed, the maintainer will ask for it and give you a private
-channel.
+Do not attach a full memory dump of `dwm.exe` to a public issue. It contains what was on
+your screen. If a dump is needed, the maintainer will ask for it and give you a private
+place to send it.
 
 ---
 
 ## Security
 
-colordwm injects code into a SYSTEM-adjacent process and stages a DLL that DWM loads. That
-makes a few classes of report sensitive rather than ordinary bugs:
+colordwm puts code inside a process that runs with high rights, and it stages a DLL that
+DWM loads. That makes some reports sensitive instead of ordinary bugs:
 
-- Anything that lets a non-administrator write to the staging directory or influence what
-  gets loaded.
-- Anything that lets a LUT file cause memory corruption instead of a rejected load.
-- Anything reachable in the hook from a network surface. There should be nothing; report
-  it if you find otherwise.
-- Anything in the analytics service - validation gaps, rate-limit bypass, log injection.
+- Anything that lets a user without administrator rights write to the staging folder, or change what gets loaded.
+- Anything that lets a LUT file corrupt memory instead of being rejected.
+- Anything in the hook that can be reached over the network. There should be nothing. Report it if you find something.
+- Anything in the counting service: a validation gap, a way past the rate limit, or log injection.
 
-Report those through **GitHub Security Advisories** on this repository rather than a public
-issue. Everything else belongs in the public issue tracker where the log can be discussed
-openly.
+Report those through **GitHub Security Advisories** on this repository, not in a public
+issue. Everything else belongs in the public tracker, where the log can be discussed.
 
 ---
 
-## Licensing
+## License
 
-colordwm is GPL-3.0. By opening a pull request you agree that your contribution is licensed
-under the same terms. Third-party code keeps its own licence and goes in
-[LICENSE-THIRD-PARTY](LICENSE-THIRD-PARTY), not silently into `dllmain.cpp`. If you are
-porting a fix from another compositor project, say where it came from in the commit body -
-several of the ideas here came from [ledoge/dwm_lut](https://github.com/ledoge/dwm_lut) and
-crediting that lineage is part of keeping the fork honest.
+colordwm uses GPL-3.0. By opening a pull request you agree that your work is licensed the
+same way. Third-party code keeps its own licence and goes into
+[LICENSE-THIRD-PARTY](LICENSE-THIRD-PARTY), not quietly into `dllmain.cpp`. If you port a fix
+from another project, say where it came from in the commit body. Several ideas here came
+from [ledoge/dwm_lut](https://github.com/ledoge/dwm_lut), and naming that source is part of
+keeping the fork honest.
 
 ---
 
-## Getting unstuck
+## If you are stuck
 
-- **The GUI says "Failed to load or initialize the LUT hook DLL."** The build is not recognised. The log
-  says which signatures were found; an issue with that log and your `winver` is the fastest
-  path to a fix.
-- **The hook loads but nothing changes colour.** Check the log for
-  `LUT not found for index N` - the format was recognised but no LUT resolved for that
-  context, usually a monitor assignment or an HDR/SDR mismatch.
-- **It works windowed, not in a game.** The frame is being promoted to an MPO plane. The log
-  should show `OverlayTestMode` patched; if it does, the promotion path changed and that is
-  a real bug.
-- **DWM restarts on Apply.** Something in the new code path faulted inside the compositor.
-  A debug build with a breakpoint in the Present hook tells you which line in about a
-  minute.
+- **The app says "Failed to load or initialize the LUT hook DLL."** The build is not recognised. The log shows which patterns were found. Open an issue with that log and your `winver` output. That is the fastest path to a fix.
+- **The hook loads but colours do not change.** Look in the log for `LUT not found for index N`. The format was recognised, but no LUT was matched to that frame. This is usually a monitor assignment or an SDR/HDR mismatch.
+- **It works in a window, not in a game.** Windows is sending the frame straight to the monitor. The log should show that `OverlayTestMode` was set. If it does, the promotion path changed and this is a real bug.
+- **DWM restarts when you press Apply.** Your new code hit a fault inside the compositor. A debug build with a breakpoint in the Present hook will show you the line in about a minute.
 
-Questions that are not bugs are fine in Discussions or on the [Discord](https://discord.gg/4NZQwWtdv6).
+Questions that are not bugs are welcome in Discussions or on the
+[Discord](https://discord.gg/4NZQwWtdv6).
