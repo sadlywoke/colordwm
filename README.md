@@ -51,6 +51,23 @@ may flicker once while DWM rebuilds.
 Files: `config.xml` next to the exe (your setup), `%ProgramData%\colordwm` (staged DLL and
 LUT copies), `C:\DWMLOG\dwm.log` (diagnostics). Delete `config.xml` to reset.
 
+## Privacy
+
+The app asks once, at first start, whether it may send a usage ping. Nothing is sent
+unless you agree.
+
+- **What is sent.** A random install id generated on your machine, and the version.
+- **What is not sent.** No IP is stored, no monitor names, no LUT paths, no screen
+  content, no per-user history beyond that one id.
+- **Where.** `analytics.bblab.lol`, a small collector. Its source is in
+  [`server/`](server/README.md), so you can read what it stores.
+- **Off for good.** Set `COLORDWM_NO_ANALYTICS=1`. That wins over a previous yes, so a
+  machine that already agreed can be silenced without finding the consent file.
+- **Where the answer lives.** `analytics.cfg` in `%ProgramData%\colordwm`.
+
+The counter answers two questions: how many installs, and how many are still in use.
+That is the whole of it.
+
 ## Compatibility
 
 | Windows | Build | State |
