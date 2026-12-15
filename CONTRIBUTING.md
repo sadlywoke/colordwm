@@ -282,12 +282,11 @@ place to send it.
 ## Security
 
 colordwm puts code inside a process that runs with high rights, and it stages a DLL that
-DWM loads. That makes some reports sensitive instead of ordinary bugs:
+DWM loads. That makes some reports sensitive instead of ordinary bugs.
 
-- Anything that lets a user without administrator rights write to the staging folder, or change what gets loaded.
-- Anything that lets a LUT file corrupt memory instead of being rejected.
-- Anything in the hook that can be reached over the network. There should be nothing. Report it if you find something.
-- Anything in the counting service: a validation gap, a way past the rate limit, or log injection.
+The full list is in [SECURITY.md](SECURITY.md), along with what a report needs to
+contain. In short: anything that crosses the administrator boundary, corrupts memory
+from a LUT file, or touches the counting service goes there.
 
 Report those through **GitHub Security Advisories** on this repository, not in a public
 issue. Everything else belongs in the public tracker, where the log can be discussed.
