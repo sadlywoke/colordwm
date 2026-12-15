@@ -1,4 +1,4 @@
-name: build
+﻿name: build
 
 # Builds the hook DLL and the app on every pull request, so a patch that does not
 # compile is caught before anyone reads it.
@@ -65,7 +65,7 @@ jobs:
       - name: Check the outputs
         shell: pwsh
         run: |
-          $hook = "lutdwm\x64\Release\dwm_lut.dll"
+          $hook = "x64\Release\dwm_lut.dll"
           $app  = "DwmLutGUI\DwmLutGUI\bin\Release\DwmLutGUI.exe"
           foreach ($file in @($hook, $app)) {
             if (-not (Test-Path $file)) { throw "missing build output: $file" }
@@ -87,7 +87,7 @@ jobs:
             Select-Object -First 1
           if (-not $dumpbin) { throw "dumpbin not found" }
 
-          $exports = & $dumpbin /nologo /exports lutdwm\x64\Release\dwm_lut.dll
+          $exports = & $dumpbin /nologo /exports x64\Release\dwm_lut.dll
           foreach ($name in @("DwmLutInitialize", "DwmLutShutdown")) {
             if (-not ($exports -match "\s$name\s*$")) { throw "export missing: $name" }
             Write-Host "export found: $name"
