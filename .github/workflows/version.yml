@@ -1,0 +1,57 @@
+# yamllint disable-line rule:line-length
+name: version check
+
+# The in-app update check downloads the README, reads `Current Version:` and
+# compares it against the running AssemblyVersion. If the two drift apart, the
+# app either offers an update it already has or stays silent about a real one,
+# and nothing else in the build would notice. This job is that notice.
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    name: README matches AssemblyInfo
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Compare
+        shell: pwsh
+        run: |
+          $readme = Get-Content README.md -Raw
+          $match = [regex]::Match($readme, 'Current Version:\s*v?([0-9]+(?:\.[0-9]+)+)')
+          if (-not $match.Success) {
+            throw "README.md has no 'Current Version:' line in the format the app parses."
+          }
+          $readmeVersion = $match.Groups[1].Value
+
+          $info = Get-Content DwmLutGUI/DwmLutGUI/Properties/AssemblyInfo.cs -Raw
+          $asm = [regex]::Match($info, 'AssemblyFileVersion\("([0-9]+(?:\.[0-9]+)+)"\)')
+          if (-not $asm.Success) {
+            throw "AssemblyInfo.cs has no AssemblyFileVersion."
+          }
+          $asmVersion = $asm.Groups[1].Value
+
+          # AssemblyFileVersion carries four parts; the README carries the three
+          # that make up a release tag. A missing fourth part is the same value.
+          if ($asmVersion -notmatch '^(?<three>[0-9]+\.[0-9]+\.[0-9]+)(\.[0-9]+)?$') {
+            throw "AssemblyFileVersion '$asmVersion' is not a dotted number."
+          }
+          $asmThree = $Matches['three']
+
+          Write-Host "README:   $readmeVersion"
+          Write-Host "assembly: $asmVersion"
+          if ($readmeVersion -ne $asmThree) {
+            throw "Version mismatch. README says $readmeVersion, AssemblyInfo says $asmVersion. Bump both in the same commit as the release."
+          }
+          Write-Host "ok"
