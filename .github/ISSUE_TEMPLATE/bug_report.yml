@@ -1,0 +1,90 @@
+name: Bug report
+description: Something does not work, or works differently than documented.
+title: "[bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The log is the difference between a guess and a fix. Without
+        `C:\DWMLOG\dwm.log` from an Apply that showed the problem, there is very
+        little to go on.
+
+        If you think this is a security problem rather than an ordinary bug, close
+        this page and use the private advisory link instead:
+        <https://github.com/sadlywoke/colordwm/security/advisories/new>
+
+  - type: input
+    id: version
+    attributes:
+      label: colordwm version
+      description: From the `Current Version:` line in the release README, or the app's About window.
+      placeholder: v1.0.12
+    validations:
+      required: true
+
+  - type: input
+    id: winver
+    attributes:
+      label: Windows build
+      description: The full build number from `winver`, not "latest Windows 11". Every DWM revision is a separate target.
+      placeholder: 26300.10251
+    validations:
+      required: true
+
+  - type: textarea
+    id: monitors
+    attributes:
+      label: Monitor layout
+      description: How many displays, their resolutions and scaling, and whether each one is in SDR or HDR.
+      placeholder: |
+        1 x 1920x1080 @ 100%, SDR
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: What you did
+      description: The exact sequence. Apply, apply again, change resolution, plug in a monitor, sign out, start a game.
+      placeholder: |
+        1. Opened DwmLutGUI.exe and pressed Apply
+        2. Started the game and switched it to fullscreen
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What happened
+      description: The exact message, a black screen, the desktop restarting, or the LUT landing on the wrong monitor.
+    validations:
+      required: true
+
+  - type: textarea
+    id: log
+    attributes:
+      label: dwm.log
+      description: |
+        Paste the contents of `C:\DWMLOG\dwm.log`, from an Apply that showed the
+        problem. If it is long, put it in a gist and link it here.
+      render: text
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: crash
+    attributes:
+      label: Crash
+      options:
+        - label: `dwm.exe` crashed or the desktop restarted, and I have the `crashlog.on` lines from `dwm.log`.
+
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: Before posting
+      options:
+        - label: I read the troubleshooting table in the README.
+          required: true
+        - label: This is not a security report, and it does not contain a memory dump.
+          required: true
