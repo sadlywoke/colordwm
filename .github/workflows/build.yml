@@ -1,0 +1,61 @@
+name: build
+
+# Builds the hook DLL and the app on every pull request, so a patch that does not
+# compile is caught before anyone reads it.
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: Windows x64 / Release
+    runs-on: windows-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Install MinHook
+        working-directory: lutdwm
+        run: vcpkg install --triplet x64-windows-static
+
+      - name: Connect vcpkg to MSBuild
+        run: vcpkg integrate install
+
+      - name: Build
+        run: msbuild lutdwm.sln /p:Configuration=Release /p:Platform=x64 /m /v:minimal /nologo
+
+      - name: Check the outputs
+        shell: pwsh
+        run: |
+          $hook = "lutdwm\x64\Release\dwm_lut.dll"
+          $app  = "DwmLutGUI\DwmLutGUI\bin\Release\DwmLutGUI.exe"
+          foreach ($file in @($hook, $app)) {
+            if (-not (Test-Path $file)) { throw "missing build output: $file" }
+            $size = (Get-Item $file).Length
+            Write-Host ("{0}  {1:N0} bytes" -f $file, $size)
+            if ($size -lt 4096) { throw "build output looks empty: $file" }
+          }
+
+      - name: Check the hook exports
+        shell: pwsh
+        run: |
+          $dumpbin = (Get-ChildItem "${env:ProgramFiles}\Microsoft Visual Studio" -Recurse -Filter dumpbin.exe -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -match 'Hostx64\\x64' } | Select-Object -First 1).FullName
+          if (-not $dumpbin) { throw "dumpbin not found" }
+          $exports = & $dumpbin /nologo /exports lutdwm\x64\Release\dwm_lut.dll
+          foreach ($name in @("DwmLutInitialize", "DwmLutShutdown")) {
+            if (-not ($exports -match "\s$name\s*$")) { throw "export missing: $name" }
+            Write-Host "export found: $name"
+          }
