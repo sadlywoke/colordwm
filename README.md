@@ -20,6 +20,16 @@ because DWM does the work.
 
 A maintained fork of [ledoge/dwm_lut](https://github.com/ledoge/dwm_lut).
 
+## Requirements
+
+- Windows 11 x64, 23H2 or newer. See [Compatibility](#compatibility) for the older
+  builds.
+- Administrator rights. Injecting into `dwm.exe` is the whole mechanism, and that is
+  what the prompt is for.
+- A 3D `.cube` LUT made for the monitor it is assigned to. Files from DisplayCAL,
+  Resolve, or a monitor maker's own tool all work: the app reads `LUT_3D_SIZE` and the
+  rows under it.
+
 ## Install
 
 1. Download `colordwm-vX.Y.Z.zip` from [Releases](https://github.com/sadlywoke/colordwm/releases).
