@@ -46,12 +46,14 @@ jobs:
           Write-Host "using $msbuild"
           "MSBUILD=$msbuild" >> $env:GITHUB_ENV
 
-      # The app uses packages.config, so this is the NuGet restore that pulls
-      # WindowsDisplayAPI into DwmLutGUI\packages.
+      # The app uses packages.config and its HintPath points at ..\packages, so the
+      # package has to land in DwmLutGUI\packages, not in a solution-level folder.
       - name: Restore NuGet packages
         shell: pwsh
         run: |
-          & $env:MSBUILD lutdwm.sln /t:restore /p:RestorePackagesConfig=true /v:minimal /nologo
+          $nuget = Join-Path $env:RUNNER_TEMP "nuget.exe"
+          Invoke-WebRequest https://dist.nuget.org/win-x86-commandline/latest/nuget.exe -OutFile $nuget
+          & $nuget restore DwmLutGUI\DwmLutGUI\packages.config -PackagesDirectory DwmLutGUI\packages -NonInteractive
           if ($LASTEXITCODE -ne 0) { throw "restore failed with exit code $LASTEXITCODE" }
 
       - name: Build
