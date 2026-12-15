@@ -212,7 +212,7 @@ wants to present. The hook then:
 | `B8G8R8A8_UNORM`, `R8G8B8A8_UNORM`, `*_SRGB`, `R10G10B10A2_UNORM` | 0 | SDR |
 | `R16G16B16A16_FLOAT` | 1 | HDR, FP16 composition |
 
-4. Works out which monitor the context belongs to, and so which LUT to use.
+4. Works out which monitor the context belongs to, and so which LUT to use. On 25H2 a monitor without a LUT is left alone. Older builds cannot check the position they read, so if there is only one LUT, it is used on every monitor there.
 5. Copies the back buffer into an internal texture if it grew. Caches the render target view, 16 entries. Then draws a full-screen quad for each dirty rectangle with the LUT shader.
 6. Releases everything it took and calls the original Present.
 
