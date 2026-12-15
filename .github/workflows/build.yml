@@ -92,3 +92,25 @@ jobs:
             if (-not ($exports -match "\s$name\s*$")) { throw "export missing: $name" }
             Write-Host "export found: $name"
           }
+
+      # Release artefacts come from here, so what is shipped is what CI built.
+      - name: Collect the build
+        shell: pwsh
+        run: |
+          $out = "artifact"
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          Copy-Item x64\Release\dwm_lut.dll $out
+          Copy-Item DwmLutGUI\DwmLutGUI\bin\Release\DwmLutGUI.exe $out
+          Copy-Item DwmLutGUI\DwmLutGUI\bin\Release\DwmLutGUI.exe.config $out
+          Copy-Item DwmLutGUI\DwmLutGUI\bin\Release\WindowsDisplayAPI.dll $out
+          if (Test-Path DwmLutGUI\DwmLutGUI\bin\Release\WindowsDisplayAPI.xml) {
+            Copy-Item DwmLutGUI\DwmLutGUI\bin\Release\WindowsDisplayAPI.xml $out
+          }
+          Get-ChildItem $out | Select-Object Name, Length
+
+      - name: Upload the build
+        uses: actions/upload-artifact@v4
+        with:
+          name: colordwm-x64
+          path: artifact
+          if-no-files-found: error
