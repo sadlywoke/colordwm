@@ -7,30 +7,6 @@ page the in-app update check opens.
 Older releases than the ones listed below predate this file. Their notes are on
 the [releases page](https://github.com/suborned/colordwm/releases).
 
-## v1.0.13 — 2026-12-15
-
-Moved to the `suborned` account, and findable by name.
-
-**Account**
-
-- The repository moved from `sadlywoke/colordwm` to `suborned/colordwm`. Every
-  address in the code and the documents was rewritten: the update check, the
-  release link, the About window, the badges, the security advisories link and
-  the clone command.
-- The old addresses still redirect, but they are not relied on any more. A
-  released binary should point at the name that owns the repository, not at a
-  former one.
-- Anyone who installed before this release keeps working: the update check
-  follows the redirect and still reads the current version.
-
-**Discoverability**
-
-- The description and topics now name the project the way people search for it:
-  `DWM LUT GUI`, `dwm-lut`, `dwm-lut-gui`.
-- The README describes it as a fixed, maintained fork of the DWM LUT GUI.
-
-Tested on Windows 11 26H2 build 26300.10251, single 1920x1080 SDR display.
-
 ## v1.0.12 — 2026-12-15
 
 Monitors without a LUT, and a build that comes from CI.

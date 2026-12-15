@@ -9,7 +9,7 @@
 Applies a 3D LUT colour correction to the whole Windows desktop, through DWM.
 
 <!-- The in-app update check parses the next line. Keep the exact format. -->
-Current Version: v1.0.13
+Current Version: v1.0.12
 
 Windows ignores your colour profile unless a program asks for it. Games, video players and
 the desktop mostly do not, so the calibration you paid for never reaches the screen.
