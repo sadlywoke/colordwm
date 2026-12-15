@@ -75,6 +75,20 @@ do, press Apply and open an issue with `C:\DWMLOG\dwm.log`, working or not.
 | **Wrong LUT, or colours too strong** | Monitor order changed, or HDR and SDR are mixed up. Assign both columns and press **Apply** again. |
 | **Desktop stays tinted after closing** | Run `DwmLutGUI.exe -disable -exit`, or sign out and back in. |
 
+## Uninstall
+
+1. Press **Disable** in the app, or run `DwmLutGUI.exe -disable -exit`. The hook comes
+   out of `dwm.exe` and the desktop goes back to normal. No sign-out, no restart.
+2. Turn off **Autostart** if it was on. That deletes the scheduled task
+   `DwmLutGUI_Autostart`.
+3. Delete the folder you unpacked. `config.xml` lives there, so your setup goes with it.
+4. Optional: delete `%ProgramData%\colordwm` (the staged DLL, the LUT copies and the
+   analytics answer) and `C:\DWMLOG` (the logs).
+
+Do the first step before the third. Deleting the folder while the hook is installed
+leaves `dwm.exe` holding a DLL that is no longer on disk, and the next Apply will tell
+you so.
+
 ## Build
 
 Visual Studio 2022 with *Desktop development with C++* and *.NET desktop development*, plus
