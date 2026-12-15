@@ -123,6 +123,17 @@ about a missing `WindowsDisplayAPI` reference, restore the NuGet package first:
 
 The hook is written to `x64\Release\`, the app to `DwmLutGUI\DwmLutGUI\bin\Release\`.
 
+## Documentation
+
+| File | Answers |
+|---|---|
+| [docs/FAQ.md](docs/FAQ.md) | The questions that keep arriving: games, HDR, two monitors, uninstalling. |
+| [DOCUMENTATION.md](DOCUMENTATION.md) | How the hook works, what was measured on each build, and why. |
+| [CHANGELOG.md](CHANGELOG.md) | What changed in each release. |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | How to build it, test it, and report a bug that can be fixed. |
+| [SECURITY.md](SECURITY.md) | What to report privately instead of in the tracker. |
+| [server/README.md](server/README.md) | The usage counter, and what it stores. |
+
 ## Contributing
 
 Bug reports need a log and a build number. Read [CONTRIBUTING.md](CONTRIBUTING.md) before
