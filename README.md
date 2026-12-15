@@ -1,6 +1,7 @@
 # colordwm
 
 [![Release](https://img.shields.io/github/v/release/sadlywoke/colordwm?style=flat-square&color=3f7cff)](https://github.com/sadlywoke/colordwm/releases)
+[![Build](https://github.com/sadlywoke/colordwm/actions/workflows/build.yml/badge.svg)](https://github.com/sadlywoke/colordwm/actions/workflows/build.yml)
 [![License](https://img.shields.io/badge/license-GPL--3.0-blue?style=flat-square)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Windows%2011%20x64-0078d4?style=flat-square)](#compatibility)
 [![Discord](https://img.shields.io/badge/discord-join-5865f2?style=flat-square)](https://discord.gg/4NZQwWtdv6)
