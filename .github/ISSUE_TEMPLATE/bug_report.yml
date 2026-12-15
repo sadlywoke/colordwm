@@ -12,7 +12,7 @@ body:
 
         If you think this is a security problem rather than an ordinary bug, close
         this page and use the private advisory link instead:
-        <https://github.com/sadlywoke/colordwm/security/advisories/new>
+        <https://github.com/suborned/colordwm/security/advisories/new>
 
   - type: input
     id: version

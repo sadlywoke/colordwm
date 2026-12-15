@@ -26,7 +26,7 @@ representing the project elsewhere.
 ## Enforcement
 
 Report a problem privately through
-<https://github.com/sadlywoke/colordwm/security/advisories/new>, which is the only
+<https://github.com/suborned/colordwm/security/advisories/new>, which is the only
 private channel this repository has. Say what happened and where.
 
 Responses, in order of how bad it is:

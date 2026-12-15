@@ -12,10 +12,10 @@ abstract: >-
   support in the application.
 type: software
 license: GPL-3.0-only
-version: 1.0.12
+version: 1.0.13
 date-released: 2026-12-15
-repository-code: "https://github.com/sadlywoke/colordwm"
-url: "https://github.com/sadlywoke/colordwm"
+repository-code: "https://github.com/suborned/colordwm"
+url: "https://github.com/suborned/colordwm"
 keywords:
   - colour-management
   - 3d-lut
@@ -24,8 +24,8 @@ keywords:
   - colour-calibration
   - icc
 authors:
-  - alias: sadlywoke
-    name: sadlywoke
+  - alias: suborned
+    name: suborned
   - alias: ledoge
     name: ledoge
     website: "https://github.com/ledoge/dwm_lut"

@@ -7,7 +7,7 @@ ordinary bugs.
 ## Report privately
 
 Use **GitHub Security Advisories** on this repository:
-<https://github.com/sadlywoke/colordwm/security/advisories/new>
+<https://github.com/suborned/colordwm/security/advisories/new>
 
 Do not open a public issue for anything on the list below. A public issue is the
 right place for everything else, including crashes: the log can be discussed

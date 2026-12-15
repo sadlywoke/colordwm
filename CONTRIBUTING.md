@@ -53,7 +53,7 @@ include the vcpkg commit hash.
 ## Build
 
 ```powershell
-git clone https://github.com/sadlywoke/colordwm
+git clone https://github.com/suborned/colordwm
 cd colordwm
 vcpkg integrate install
 ```

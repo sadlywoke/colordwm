@@ -1,7 +1,7 @@
 # colordwm
 
-[![Release](https://img.shields.io/github/v/release/sadlywoke/colordwm?style=flat-square&color=3f7cff)](https://github.com/sadlywoke/colordwm/releases)
-[![Build](https://github.com/sadlywoke/colordwm/actions/workflows/build.yml/badge.svg)](https://github.com/sadlywoke/colordwm/actions/workflows/build.yml)
+[![Release](https://img.shields.io/github/v/release/suborned/colordwm?style=flat-square&color=3f7cff)](https://github.com/suborned/colordwm/releases)
+[![Build](https://github.com/suborned/colordwm/actions/workflows/build.yml/badge.svg)](https://github.com/suborned/colordwm/actions/workflows/build.yml)
 [![License](https://img.shields.io/badge/license-GPL--3.0-blue?style=flat-square)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Windows%2011%20x64-0078d4?style=flat-square)](#compatibility)
 [![Discord](https://img.shields.io/badge/discord-join-5865f2?style=flat-square)](https://discord.gg/4NZQwWtdv6)
@@ -9,7 +9,7 @@
 Applies a 3D LUT colour correction to the whole Windows desktop, through DWM.
 
 <!-- The in-app update check parses the next line. Keep the exact format. -->
-Current Version: v1.0.12
+Current Version: v1.0.13
 
 Windows ignores your colour profile unless a program asks for it. Games, video players and
 the desktop mostly do not, so the calibration you paid for never reaches the screen.
@@ -18,7 +18,7 @@ colordwm puts the LUT inside DWM, the part of Windows that draws every frame. Ga
 the taskbar and the desktop all pass through it. Nothing needs colour management support,
 because DWM does the work.
 
-A maintained fork of [ledoge/dwm_lut](https://github.com/ledoge/dwm_lut).
+A fixed, maintained fork of the DWM LUT GUI by [ledoge](https://github.com/ledoge/dwm_lut).
 
 ## Requirements
 
@@ -32,7 +32,7 @@ A maintained fork of [ledoge/dwm_lut](https://github.com/ledoge/dwm_lut).
 
 ## Install
 
-1. Download `colordwm-vX.Y.Z.zip` from [Releases](https://github.com/sadlywoke/colordwm/releases).
+1. Download `colordwm-vX.Y.Z.zip` from [Releases](https://github.com/suborned/colordwm/releases).
 2. Unpack it anywhere you can write to, and run `DwmLutGUI.exe`.
 3. Pick a `.cube` per monitor in the **SDR LUT** or **HDR LUT** column, then press **Apply**.
 
@@ -112,7 +112,7 @@ Visual Studio 2022 with *Desktop development with C++* and *.NET desktop develop
 [vcpkg](https://vcpkg.io).
 
 ```powershell
-git clone https://github.com/sadlywoke/colordwm
+git clone https://github.com/suborned/colordwm
 cd colordwm
 vcpkg integrate install
 ```

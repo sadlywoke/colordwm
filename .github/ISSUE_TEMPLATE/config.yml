@@ -1,11 +1,11 @@
 blank_issues_enabled: false
 contact_links:
   - name: Question or setup help
-    url: https://github.com/sadlywoke/colordwm/discussions
+    url: https://github.com/suborned/colordwm/discussions
     about: Ask in Discussions. Questions are welcome there, and the answer helps the next person.
   - name: Chat
     url: https://discord.gg/4NZQwWtdv6
     about: The Discord is faster for a back-and-forth, especially while setting a monitor up.
   - name: Security report
-    url: https://github.com/sadlywoke/colordwm/security/advisories/new
+    url: https://github.com/suborned/colordwm/security/advisories/new
     about: Report privately, not as a public issue. See SECURITY.md for what belongs here.
