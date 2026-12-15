@@ -89,6 +89,11 @@ freezes the whole desktop. That does not break anything, but it looks like a han
 Rebuilding the DLL does **not** reload it. Press **Disable**, copy the new DLL, press
 **Apply**.
 
+Releases are built by the workflow in `.github/workflows/build.yml` and uploaded as the
+`colordwm-x64` artifact. A published zip is that artifact, repackaged without changes. A
+local build that comes out a different size is expected: the workflow uses the standard
+runner toolchain, so do not treat a size difference as a bad build.
+
 ---
 
 ## Where things live
