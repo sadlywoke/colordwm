@@ -75,8 +75,11 @@ cd colordwm
 vcpkg integrate install
 ```
 
-Open `lutdwm.sln`, pick **x64 / Release** and build. The hook writes to
-`lutdwm\x64\Release\`, the app to `DwmLutGUI\DwmLutGUI\bin\Release\`.
+Open `lutdwm.sln`, pick **x64 / Release** and build. If the app project complains
+about a missing `WindowsDisplayAPI` reference, restore the NuGet package first:
+`nuget restore DwmLutGUI\DwmLutGUI\packages.config -PackagesDirectory DwmLutGUI\packages`.
+
+The hook is written to `x64\Release\`, the app to `DwmLutGUI\DwmLutGUI\bin\Release\`.
 
 ## Contributing
 

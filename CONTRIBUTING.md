@@ -66,8 +66,16 @@ msbuild lutdwm.sln /p:Configuration=Release /p:Platform=x64
 
 | Output | Path |
 |---|---|
-| Hook DLL | `lutdwm\x64\Release\dwm_lut.dll` |
+| Hook DLL | `x64\Release\dwm_lut.dll` |
 | App | `DwmLutGUI\DwmLutGUI\bin\Release\DwmLutGUI.exe` |
+
+The app uses `packages.config`, and its `HintPath` points at `DwmLutGUI\packages`. Restore
+the package before the first build, or the C# side fails with a missing
+`WindowsDisplayAPI` reference:
+
+```powershell
+nuget restore DwmLutGUI\DwmLutGUI\packages.config -PackagesDirectory DwmLutGUI\packages
+```
 
 To test your build, copy `dwm_lut.dll` next to `DwmLutGUI.exe` and start the app. The app
 copies the DLL from its own folder into `%ProgramData%\colordwm`, so it always uses the one
