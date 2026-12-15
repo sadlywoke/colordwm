@@ -173,6 +173,29 @@ Two things stop it:
 
 Either way, the result is the same: the shader runs.
 
+### What was measured on 26H2
+
+Build 26300 behaves differently, and this is worth knowing before debugging a report from
+that branch. On `dwmcore.dll` 10.0.26100.9278 the following signatures do not match:
+
+| Signature | Matches |
+|---|---|
+| `COverlayContext::IsCandidateDirectFlipCompatible` 25H2 | 1 |
+| `COverlayContext::OverlaysEnabled` 25H2 | 1 |
+| `CWindowContext::IsCandidateDirectFlipCompatible` | 0 |
+| `CCompSwapChain::IsCandidateDirectFlipCompatible` | 0 |
+| `CCompVisual::IsCandidateForPromotion` | 0 |
+
+The three that fail are the ones that promote a surface to a display plane, so on this build
+only the `COverlayContext` hooks install. Instrumenting a build with counters showed two
+things. `COverlayContext::CheckAndRecordOverlayCandidate` is not called while a game is in
+fullscreen, and `COverlayContext::Present` drops to about 13 calls in 8 seconds, which means
+DWM went to sleep and the game scanned out on its own.
+
+Setting `DISABLEDXMAXIMIZEDWINDOWEDMODE` on the game's process keeps DWM presenting for the
+whole session, and the LUT still does not reach the screen. Borderless or windowed remains
+the only reliable way to get a LUT into a game on this build.
+
 ---
 
 ## 8. How a frame is drawn
