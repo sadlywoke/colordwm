@@ -1,0 +1,47 @@
+# Citation metadata. GitHub renders a "Cite this repository" button from this
+# file. Keep `version` in step with the release tag and the README line.
+cff-version: 1.2.0
+message: "If colordwm is useful in something you publish, cite it like this."
+title: "colordwm: a 3D LUT for the Windows desktop, applied in DWM"
+abstract: >-
+  A maintained fork of ledoge/dwm_lut that applies a 3D LUT to every frame the
+  Windows Desktop Window Manager composites. Windows ignores a display colour
+  profile unless a program asks for it, so games, video players and most of the
+  desktop never receive a calibration. Hooking the point where DWM finishes a
+  frame puts the LUT in front of all of them without needing colour management
+  support in the application.
+type: software
+license: GPL-3.0-only
+version: 1.0.12
+date-released: 2026-12-15
+repository-code: "https://github.com/sadlywoke/colordwm"
+url: "https://github.com/sadlywoke/colordwm"
+keywords:
+  - colour-management
+  - 3d-lut
+  - dwm
+  - windows
+  - colour-calibration
+  - icc
+authors:
+  - alias: sadlywoke
+    name: sadlywoke
+  - alias: ledoge
+    name: ledoge
+    website: "https://github.com/ledoge/dwm_lut"
+references:
+  - type: software
+    title: "dwm_lut"
+    authors:
+      - alias: ledoge
+        name: ledoge
+    repository: "https://github.com/ledoge/dwm_lut"
+    notes: "Upstream. colordwm is a fork; the injection model and the pattern scan come from here."
+  - type: software
+    title: "MinHook"
+    authors:
+      - alias: TsudaKageyu
+        name: Tsuda Kageyu
+    repository: "https://github.com/TsudaKageyu/minhook"
+    license: BSD-2-Clause
+    notes: "Used to place the Present hook inside dwm.exe."
