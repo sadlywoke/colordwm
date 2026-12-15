@@ -1,0 +1,35 @@
+# Matches the style already in the tree. Change the code to a different style
+# only as part of a pull request that is about that, not as a side effect.
+
+root = true
+
+[*]
+charset = utf-8
+end_of_line = crlf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+indent_size = 4
+
+[*.{md,yml,yaml}]
+indent_size = 2
+
+[*.{yml,yaml}]
+end_of_line = lf
+
+[*.{csproj,vcxproj,vcxproj.filters,sln,props,targets}]
+indent_size = 2
+
+[*.{cpp,h}]
+# The hook is written with Allman braces and 4 spaces, like upstream.
+indent_size = 4
+
+[*.go]
+indent_style = tab
+end_of_line = lf
+
+[*.{json,jsonl}]
+indent_size = 2
+
+[*.{bat,cmd,ps1}]
+end_of_line = crlf
