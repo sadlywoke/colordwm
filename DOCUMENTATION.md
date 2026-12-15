@@ -418,3 +418,9 @@ broke" into a fix.
 | **`.cube`** | A text file format for 3D LUTs, used by Iridas and Resolve. A `LUT_3D_SIZE` line, then rows of RGB values. |
 | **Tetrahedral interpolation** | Reading a 3D LUT by splitting each cell into six tetrahedra. More accurate than trilinear. |
 | **Blue-noise dither** | Fine noise added before 8-bit output, so smooth gradients do not show steps. |
+| **Present** | The call DWM makes when a frame is finished and ready to be shown. The hook sits in front of it. |
+| **Back buffer** | The image DWM is building for one output. The LUT is applied here, before it is handed over. |
+| **Swap chain** | The set of buffers a program draws into and hands to Windows. An overlay swap chain is the one DWM owns. |
+| **Promotion** | Windows moving a surface onto a hardware display plane so the compositor is skipped. The reason a game can lose the LUT. |
+| **Staging folder** | `%ProgramData%\colordwm`. Where the app copies the DLL and the LUT files before DWM loads them. |
+| **`C:\DWMLOG\dwm.log`** | The only diagnostics this project writes. Read it first when Apply fails. |
