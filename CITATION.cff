@@ -12,7 +12,7 @@ abstract: >-
   support in the application.
 type: software
 license: GPL-3.0-only
-version: 1.0.12
+version: 1.0.13
 date-released: 2026-12-15
 repository-code: "https://github.com/suborned/colordwm"
 url: "https://github.com/suborned/colordwm"
